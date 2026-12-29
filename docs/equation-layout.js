@@ -60,7 +60,7 @@ function reflowDisplay({id,math}){
    case '3.27':case '3.31':case '5.4':return wrap(/=\\frac/)
    case '3.28':return wrap(/\\leq/)
    case '3.29':return rows(a.replace('&=',br+'='))
-   case '3.36':return wrap(/=9N/)
+   case '3.37':return wrap(/=9N/)
    case '4.6':return rows(a.replace('=','='+br)
      .replace(/(0\\le\\eta_R\\le1,)\\quad (.*?)\s*& R /,(_,x,y)=>rows(x+br+y)+' & R '))
    case '4.12':return rows(split(b,/\\tr\\!\\left/g))

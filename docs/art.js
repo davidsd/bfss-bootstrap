@@ -19,14 +19,17 @@ window.cover = function(root) {
     }
     return {x:midpoint(0),y:midpoint(1),z:({9:3.5,10:120,11:150,12:4000,13:5200})[l]}
   }
+  function outline(points,c){
+    return 'M'+points.map(([x,y])=>
+      (120+(x-c.x)*c.z).toFixed(3)+','+(104+(y-c.y)*c.z).toFixed(3)
+    ).join('L')
+  }
   const panel = planar => {
     const name = planar ? 'planar' : 'finite'
     // The camera moves, but each contour stays at its measured coordinates.
     const paths = levels.filter(l=>!planar || planarLevel(l)===l).map(l=>{
-      const path=planar?window.coverBounds(true,l).map(project):bounds.get(l)
-      // Retain full subpixel precision for the final 5,200-fold magnification.
-      const d='M'+path.map(p=>p.join(',')).join('L')+(!planar && l>=9?'Z':'')
-      return `<g class="scan-stage" data-step="${l}"><path d="${d}Z" class="wash"/><path d="${d}" class="rim" vector-effect="non-scaling-stroke"/></g>`
+      const d=planar?outline(window.coverBounds(true,l).map(project),full):''
+      return `<g class="scan-stage" data-step="${l}"><path d="${d?d+'Z':''}" class="wash"/><path d="${d}" class="rim" vector-effect="non-scaling-stroke"/></g>`
     }).join('')
     return `<div class="scan-pane" data-rank="${name}">
       <a class="scan-rank" href="#section/${planar?'3/planar':'4/finite/2'}">${math(planar?'N=\\infty':'N=2')}</a>
@@ -54,20 +57,26 @@ window.cover = function(root) {
   const toggle=root.querySelector('.scan-motion')
   const links=root.querySelectorAll('.scan-rank')
   const [zoomLabel,held]=root.querySelectorAll('.scan-scale')
-  const lens=root.querySelector('.scan-view')
   const choices=root.querySelectorAll('[data-l]')
   const status=root.querySelector('.scan-description')
   const [left,right]=[...root.querySelectorAll('.scan-view')].map(g=>[...g.children])
   let level=motion.matches?13:5, playing=!motion.matches, visible=true, timer,frame,camera=full
   function draw(c){
     camera=c
-    lens.setAttribute('transform',`translate(120 104) scale(${c.z}) translate(${-c.x} ${-c.y})`)
+    for(const g of left){
+      const n=+g.dataset.step
+      if(g.dataset.state==='off')continue
+      const d=outline(bounds.get(n),c)
+      g.children[0].setAttribute('d',d+'Z')
+      g.children[1].setAttribute('d',n>=9?d+'Z':d)
+    }
     zoomLabel.textContent=c.z<=1.01?'':(c.z<10?Number(c.z.toFixed(1)):Math.round(c.z)).toLocaleString('en-US')+'×'
   }
   function zoom(end,delay,duration){
     cancelAnimationFrame(frame)
     const start=camera
     if(motion.matches || duration===0 || end.z===start.z){draw(end);return}
+    draw(start)
     const begin=performance.now()+delay
     function step(t){
       const u=Math.max(0,Math.min(1,(t-begin)/duration))

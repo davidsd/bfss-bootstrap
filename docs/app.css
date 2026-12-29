@@ -271,7 +271,7 @@ dialog .typeset{background:#f6faf9;border-radius:8px;padding:23px 14px}
 }
 @media(max-width:440px){
  dialog:has(>.typeset){width:calc(100% - 8px);max-width:calc(100% - 8px)}
- dialog .typeset{max-width:none;margin-inline:-14px;padding-inline:0}
+ dialog .typeset{max-width:none;margin-inline:-12px;padding-inline:0}
 }
 @media(max-width:650px){
  .derivation>div{padding-left:0}
@@ -340,7 +340,7 @@ dialog .typeset{background:#f6faf9;border-radius:8px;padding:23px 14px}
 @media(max-width:1100px){.mast .brand{font-size:19px}}
 .cite-group{font:500 .81em/1 var(--sans);color:var(--accent);margin-left:.24em;white-space:nowrap;letter-spacing:0}
 .cite-link{padding:.16em .02em}
-.cite-link:hover,.cite-link:focus-visible,.source-link:hover>span:nth-child(2){text-decoration:underline;text-underline-offset:3px}
+.cite-link:hover,.cite-link:focus-visible,a.source-link:hover>span:nth-child(2){text-decoration:underline;text-underline-offset:3px}
 .sources{border-block:1px solid var(--line);margin:2.2rem 0}
 .sources summary{gap:10px;padding:17px 0;cursor:pointer;color:var(--accent);font-weight:550;list-style:none}
 .sources summary::-webkit-details-marker{display:none}

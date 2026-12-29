@@ -8,7 +8,7 @@
       'J.2',
       t`The shell construction in Appendix J.2 gives the lower bound at every fixed level. For the upper bound, a level 13 sum-of-squares certificate cancels the potentially unbounded moments before the large-radius limit. No uniform estimate on higher position moments is needed. Together the bounds give`,
       'J.3',
-      t`The relative gap is about $0.36\%$. It remains open whether $U=3584/3861$.`,
+      t`The relative gap is about $0.36\%$. We conjecture that $U=3584/3861$.`,
       '@upperProof'
     ],
     'J.1':[

@@ -14,7 +14,7 @@
       ['1', 'The matrix bootstrap',
         t`Each supercharge $Q_\alpha$ annihilates the ground state. For operators with vanishing boundary terms this gives an equation for each gauge invariant fermionic operator $\mathcal O_\alpha$ transforming as a spinor. Every matrix valued operator $\mathcal O$ also gives a positivity condition[@Lin:2023owt,LinZheng1].`,
         '1.1',
-        t`The matrix bootstrap constrains correlators directly[@Anderson:2016rcw,Lin:2020mme,Han:2020bkb,Kazakov:2021lel]. At a given level we impose these conditions on a finite set of words built from $X$, the momenta $P$ and the fermions $\psi$. The figures show the values of $x_2=\langle\operatorname{tr}X^2\rangle$ and the kinetic energy $\langle K\rangle$ that survive these tests.`,
+        t`The matrix bootstrap constrains correlators directly[@Anderson:2016rcw,Lin:2020mme,Han:2020bkb,Kazakov:2021lel]. For related methods in ordinary quantum mechanics, see[@Handy:1985,Berenstein:2021dyf]. At a given level we impose these conditions on a finite set of words built from $X$, the momenta $P$ and the fermions $\psi$. The figures show the values of $x_2=\langle\operatorname{tr}X^2\rangle$ and the kinetic energy $\langle K\rangle$ that survive these tests.`,
         '@1',
         t`The allowed region closes into an island at level 9 for $N=2$ and level 10 for $N=3$[@Luo:2026zfg]. For $N=2$, the bootstrap also shows that there is at most one normalizable zero-energy state. At infinite $N$, the peninsula extends to arbitrarily large $x_2$ at every fixed finite level $\ell\geq4$.`
       ]
@@ -266,7 +266,7 @@
         '3.19',
         t`Suppose a direction $d$ leaves the quantity being optimized unchanged and satisfies`,
         '3.20',
-        t`Then $x+sd$ remains feasible for every $s\geq0$. A positive semidefinite certificate for the bound must vanish on the image of $D(d)$. We can project onto its kernel using a matrix $V$ whose columns span that kernel[@Borwein:1981a,Borwein:1981b,Permenter_2017,Drusvyatskiy:2017].`,
+        t`Then $x+sd$ remains feasible for every $s\geq0$. A positive semidefinite certificate for the bound must vanish on the image of $D(d)$. We can project onto its kernel using a matrix $V$ whose columns span that kernel[@Borwein:1981a,Borwein:1981b,Permenter_2017,Drusvyatskiy:2017,Reehorst:2026xnt].`,
         '3.21',
         t`At level 13 these reductions cut the total number of rows from 10,392 to 4,483. They also explain why levels 7 and 8 give identical bounds[@LinZheng1], as do levels 9 and 10. Each pair reduces to the same semidefinite program.`
       ],
@@ -301,19 +301,23 @@
           t`Let $h(|y|^2)$ be the mean distance from $y$ to a random D0-brane. Rotational symmetry makes this a function of the squared radius alone. In nine dimensions $\nabla^2 r=8/r$ and $\nabla^2(1/r)=-6/r^3$, so $\nabla^4 h\leq0$. The divergence theorem implies that $\nabla^2 h$ decreases with radius.`,
           t`A second application gives $18h'(s)$ equal to the average of $\nabla^2h$ over the ball of radius $\sqrt{s}$. Hence $h'$ decreases. By concavity, $\langle h(|Y|^2)\rangle\leq h(9x_2)$. Putting the first point on the sphere can only increase the mean distance. Repeating the argument for the second point puts them both on the same sphere.`
         ],
-        t`At $x_2=1000/18$, the numerical level 13 upper bound on $\langle K\rangle/\sqrt{x_2}$ is $0.93898$. For the asymptotic upper edge, Appendix J gives the tighter interval (J.3). At every fixed level $\ell\geq4$, the polynomial bootstrap allows configurations arbitrarily close to the uniform shell coefficient at large $x_2$. In particular,`,
+        t`At $x_2=1000/18$, the numerical level 13 upper bound on $\langle K\rangle/\sqrt{x_2}$ is $0.93898$. Let $\langle K\rangle_{\max}^{(\ell)}$ be the supremum at fixed $x_2$ and level $\ell$. At every fixed level $\ell\geq4$, the polynomial bootstrap allows configurations arbitrarily close to the uniform shell coefficient at large $x_2$. In particular,`,
         '3.32',
-        t`A matching upper bound in the joint large-level, large-size limit uses an additional operator $u=(1+X^IX^I/(9x_2))^{-1}$. Whether all polynomial solutions admit this extension is open.`,
+        t`At level 13, a computer-assisted proof using only the polynomial bootstrap gives`,
         '3.33',
-        t`How can we make $x_2$ arbitrarily large while keeping $\langle K\rangle$ finite? Imagine distributing a small fraction $p$ of the D0-branes uniformly on a sphere of radius $R$. We take the core at the origin to be the BFSS ground state of the remaining $(1-p)N$ D0-branes. The total kinetic energy scales as $N^2\lambda^{1/3}$ and the ’t Hooft coupling of the core is $(1-p)\lambda$, so its contribution is`,
+        t`This is only $0.36\%$ above the uniform shell prediction (3.31). Appendix J combines the two bounds in (J.3).`,
+        t`If we include the operator $u=(1+X^I X^I/(9x_2))^{-1}$, the resulting upper edge satisfies`,
         '3.34',
-        t`For $p\ll1$, the dominant contribution to the difference comes from the off-diagonal oscillators connecting D0-branes in the core to those on the sphere. For $x_2$ much larger than the contribution from the core, we estimate`,
+        t`Including $u$ can only shrink the allowed region. We do not know whether every polynomial solution admits this extension. We conjecture that the asymptotic upper edge of the polynomial bootstrap converges to $3584/3861$ as $\ell\to\infty$.`,
+        t`How can we make $x_2$ arbitrarily large while keeping $\langle K\rangle$ finite? Imagine distributing a small fraction $p$ of the D0-branes uniformly on a sphere of radius $R$. We take the core at the origin to be the BFSS ground state of the remaining $(1-p)N$ D0-branes. The total kinetic energy scales as $N^2\lambda^{1/3}$ and the ’t Hooft coupling of the core is $(1-p)\lambda$, so its contribution is`,
         '3.35',
+        t`For $p\ll1$, the dominant contribution to the difference comes from the off-diagonal oscillators connecting D0-branes in the core to those on the sphere. For $x_2$ much larger than the contribution from the core, we estimate`,
+        '3.36',
         '!shell',
         t`The shell can raise $x_2$ while contributing arbitrarily little to $\langle K\rangle$ if $p x_2$ tends to zero. This is a physical picture of the lower edge. An independent bound on the ground state follows by tracing out the fermions and using the resulting density matrix in the bosonic theory. The virial theorem gives $\langle T\rangle=\langle V\rangle$. Rescaling $X$ by $a$ and $P$ by $1/a$ gives`,
-        '3.36',
-        t`Minimizing over the scale gives $a=2^{-1/6}$. The bound on the bosonic ground state energy $E_{\rm bos}$[@Lin:2025srf] then implies`,
         '3.37',
+        t`Minimizing over the scale gives $a=2^{-1/6}$. The bound on the bosonic ground state energy $E_{\rm bos}$[@Lin:2025srf] then implies`,
+        '3.38',
         t`This gives $\langle K\rangle\gtrsim0.39388$ for the physical ground state. In the truncated bootstrap, the uniform lower bounds at levels 11 and 13 are $0.271167346$ and $0.304189411$, respectively. They apply at every $x_2$.`,
         t`Appendix J also gives an existence result for the interior of the peninsula. For any fixed level $\ell\geq4$ of the polynomial bootstrap, choose $0<a<b<3584/3861$. For all sufficiently large $x_2$ the entire interval below is allowed. The threshold can depend on $\ell,a,b$.`,
         '3-d99'
@@ -341,7 +345,7 @@
         '5.5',
         t`To test a proposed gap $\mu$, require the bound to hold for every linear combination of the trial operators. This gives a matrix inequality for the Hamiltonian matrix $H$ and Gram matrix $M$.`,
         '5.6','!gap',
-        t`Two level 13 samples tie at the reported upper bound $0.775531$, at $x_2=0.382778$ and $0.382944$. For $j=1$ we use $c=-1$. At the other spins we test both signs of charge conjugation together. The same ground state correlators must satisfy both inequalities. A common gap bounds the lower of the two energies.`,
+        t`The largest upper bound we find at level 13 is approximately $0.7755$, at $x_2=0.38278$ and $0.38294$. For $j=1$ we use $c=-1$. At the other spins we test both signs of charge conjugation together. The same ground state correlators must satisfy both inequalities. A common gap bounds the lower of the two energies.`,
         '5.7','@16',
         t`Monte Carlo simulations probe the gap through the difference between ungauged and gauged thermal energies[@Maldacena:2018vsr,Berkowitz:2018qhn,Pateloudis:2022oos]. If a single energy dominates, $D/C$ measures its degeneracy after removing the adjoint color multiplicity.`,
         '5.8',
@@ -532,15 +536,18 @@
         t`The planar bootstrap equations also admit solutions describing separated D0-branes. What additional condition can we impose to single out the BFSS bound state?`,
         t`We have estimated $x_2$ and $\langle K\rangle$ in two independent ways. Minimizing various higher moments at level 13 gives $x_2\simeq0.38$ and $\langle K\rangle\simeq0.51$. These values are close to the lower ends of the ranges we obtain by extrapolating the $\mathrm{SU}(2)$ and $\mathrm{SU}(3)$ islands to infinite $N$, with $x_2$ slightly below the extrapolated range. Finding an island for $\mathrm{SU}(4)$ would allow us to estimate the size of the $1/N^4$ correction to (4.14).`
       ],
-      ['7.3', 'The adjoint spectrum and spinning strings',
+      ['7.3', 'Positive-energy bound states',
+        t`$\mathrm{SU}(2)$ BFSS has infinitely many normalizable states with $E>0$[@OpenAIMath:2026bfsspositive,Sethi:private]. It would be interesting to bootstrap their energies and compare with the numerical results of[@Bajaj:2026sba]. A simple place to start is the $\mathrm{SO}(9)$ irrep $(3,3,0,0)$, since there are no scattering states in this irrep.`
+      ],
+      ['7.4', 'The adjoint spectrum and spinning strings',
         t`Can we rigorously determine the $\mathrm{SO}(9)$ quantum numbers and charge conjugation eigenvalue of the lightest adjoint state?`,
         t`So far we have only been able to bootstrap adjoint gaps at small spin, whereas the classical string calculation requires large spin. Could we develop a large charge expansion to determine the adjoint gaps for large $\mathrm{SO}(9)$ representations directly from the matrix model, without assuming holography?`,
-        t`For a single row we can compare the energies at neighboring spins. Since $dE_0/d\ell_1=\omega_1$ classically, (6.44) gives the semiclassical prediction`,
+        t`For single-row irreps we can compare the energies at neighboring spins. Equation (6.44) gives the semiclassical prediction`,
         '7.1',
         t`The unknown additive constant $E_\infty$ cancels in this difference.`,
         t`Starting with a single row of length $\ell_1$, how much more energy does it cost to put a box in a second row than to add it to the first row? Quantizing the string in Appendix I.3, we find that the first box in the second row excites the $m=1$ transverse mode and costs $\sqrt{11}$ times as much at large $\ell_1$.`,
         t`Testing these predictions would require converging upper bounds on the individual energies. More ambitiously, one could also try to find lower bounds for these adjoint gaps.`,
-        t`Finally, it would be interesting to extend our methods to thermal and real-time correlators in BFSS[@Luo:2026zfg] and to combine the bootstrap with supersymmetric localization in the BMN model as in[@Matos:2026ttu].`
+        t`Finally, it would be interesting to extend our methods to thermal[@Cho:2024kxn] and real-time correlators in BFSS[@Luo:2026zfg] and to combine the bootstrap with supersymmetric localization in the BMN model as in[@Matos:2026ttu].`
       ]
     ]
   };

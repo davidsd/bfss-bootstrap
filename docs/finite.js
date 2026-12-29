@@ -11,7 +11,7 @@
       t`We impose positivity on polynomials in the individual matrix components. Their Gram matrices split into representations of $\mathrm{SO}(9)\times\mathrm{SU}(N)$. How can we use these equations if some moments diverge?`
     ],
     ['4.2','Power law tails and equations of motion',
-      t`The relation $Q|\Omega\rangle=0$ alone does not justify moving $Q$ onto the bra when $\mathcal O|\Omega\rangle$ lies outside the Hilbert space. We test the equations on a cutoff state and then let the cutoff radius grow.`,
+      t`The relation $Q|\Omega\rangle=0$ alone does not justify moving $Q$ onto the bra when $\mathcal O|\Omega\rangle$ lies outside the Hilbert space. A related issue arises on the half-line[@Berenstein:2022ygg]. We test the equations on a cutoff state and then let the cutoff radius grow.`,
       ['A free particle on the line',
         t`Suppose a normalizable state satisfies $p|\psi\rangle=0$. Setting $Q=p/\sqrt{2m}$ and taking $\mathcal O=x$ would immediately contradict $[x,p]=i$ if we could impose`,
         '4.2',

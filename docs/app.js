@@ -249,6 +249,12 @@ main.addEventListener('click',e=>{
 })
 function citationLink(key,expanded=false){
  const [number,author,title,url]=citedWorks[key]
+ if(!url){
+   const label=esc('['+number+'] '+author+' — '+title)
+   return expanded
+     ?`<div class="source-link"><span>[${number}]</span><span>${esc(title)}<small>${esc(author)}</small></span></div>`
+     :`<span title="${label}" aria-label="${label}">${number}</span>`
+ }
  const destination=url.startsWith('https://arxiv.org/abs/')?'arXiv:'+url.split('/abs/')[1]:new URL(url).hostname
  const label=esc('['+number+'] '+author+' — '+title+' ('+destination+')')
  const content=expanded

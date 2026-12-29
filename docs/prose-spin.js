@@ -23,7 +23,7 @@
         t`The radial equation gives $K=1+\varepsilon^2(5/2+15z^2/4)+O(\varepsilon^4)$. Since $\mathrm dx/\mathrm ds\to1$ at infinity, $K(1)=A^5$. Thus $A=1+5\varepsilon^2/4+O(\varepsilon^4)$, in agreement with the turning radius found in Section 6.5.`,
         t`At order $\varepsilon^3$ the angular equation gives`,
         'I.6',
-        t`The operator $L$ is self-adjoint with weight $(1-z^2)^{-1/5}$ and $Lz=0$, so the source must be orthogonal to $z$ in this weight. Since $Lz^3=6z-46z^3/5$, the allowed source is proportional to $Lz^3$. Matching its two coefficients fixes $m=1050/23$. The remaining multiple of $z$ in $g$ is fixed by $\sin\theta(1)=\varepsilon$.`
+        t`Try $g(z)=az+bz^3$. Since $L[z]=0$ and $L[z^3]=6z-46z^3/5$, matching the coefficients of $z$ and $z^3$ gives $6b=1/4-4m/25$ and $-46b/5=649/60$. Thus $b=-649/552$ and $m=1050/23$. The condition $\sin\theta(1)=\varepsilon$ fixes $a+b=1/6$.`
       ],
       t`With the frequency chosen to give a regular odd solution and the amplitude fixed at the endpoint, we obtain`,
       'I.7',
