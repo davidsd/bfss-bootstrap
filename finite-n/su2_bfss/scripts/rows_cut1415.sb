@@ -1,0 +1,63 @@
+#!/bin/bash
+#SBATCH -A ACCOUNT -p shared --nodes=1 --ntasks-per-node=1 --cpus-per-task=64 --mem=120G -t 04:00:00
+#SBATCH -o /path/to/scratch/BFSS/su2/logs/%x_%j.out
+# SU(2) runs 2026-11-29: the rows stage of level LV (14 or 15) twice with
+# gram_bench.e8, from the item caches of the unfiltered runs (cluster B runs/L14rows-fresh, runs/L15rows, relayed as
+# runs/L1415seed/seed.tar, md5 e26603e1...):
+#   1. control: no cut (must give rank 5,699, as on cluster B 2026-11-24), candidate list + selection -> runs/L${LV}cut/u
+#   2. the multiplier cut, option (b) as at L16 (rows_cutb.sb): MQM_VALLEY=999,Q2,H2 MQM_VALLEY_ALL_SIDES=1, the
+#      selection run again among the relations under the cut, newly selected rows made exact -> runs/L${LV}cut/b
+# Same rank in 2 as in 1 = the same row space (the cut candidates are a subset), so the L14/L15 islands do not change.
+#   sbatch -J su2-rc14 --export=ALL,LV=14 rows_cut1415.sb
+set -u
+ulimit -c 0
+LV=${LV:?}; Q2=${Q2:-20}; H2=${H2:-22}
+source /etc/profile.d/modules.sh; module load slurm 2>/dev/null
+E=/path/to/scratch/BFSS/su2; BIN=$E/engine_e8/bin/gram_bench.e8
+C=$E/runs/L${LV}cut; SEED=$E/runs/L1415seed/seed.tar
+T=/scratch/$USER/job_$SLURM_JOB_ID
+mkdir -p $C/log $C/u $C/b $C/exact_b $C/exactres_b $T/seed $T/item0
+export LD_LIBRARY_PATH=$E/engine/lib LANG=C MQM_PROGRESS=1
+CPUS=$(python3 - <<'PY'
+import os, collections
+pk = collections.defaultdict(list)
+for c in os.sched_getaffinity(0):
+    pk[open('/sys/devices/system/cpu/cpu%d/topology/physical_package_id' % c).read().strip()].append(c)
+print(','.join(str(c) for c in sorted(max(pk.values(), key=len))))
+PY
+)
+NT=$(echo $CPUS | tr ',' '\n' | wc -l)
+Qd=$T/digest_probe; mkdir -p $Qd
+MQM_ITEM_CACHE=$Qd MQM_STOP_AFTER=keys $BIN bfss N=2 4 1 vacuum > /dev/null 2>&1
+D=$(ls $Qd); rm -rf $Qd
+[ -n "$D" ] || { echo "no digest"; exit 2; }
+echo "start $(date) node $(hostname) level $LV threads $NT cpus $CPUS digest $D binary $(md5sum < $BIN | cut -c1-12)"
+tar xf $SEED -C $T/seed || exit 3
+mkdir -p $T/item0/$D
+# every item of both unfiltered runs (content-addressed names; cp -n keeps the first copy)
+for d in $T/seed/L14rows-fresh/item/*/ $T/seed/L15rows/item/*/; do cp -n $d/* $T/item0/$D/ 2>/dev/null; done
+case $LV in 14) KEYS=$(ls $T/seed/L14rows-fresh/cache/keys_*.bin);; 15) KEYS=$(ls $T/seed/L15rows/cache/keys_*.bin);; *) echo "LV 14 or 15"; exit 2;; esac
+for s in u b; do [ -e $C/$s/$(basename $KEYS) ] || cp $KEYS $C/$s/; done
+echo "item cache: $(ls $T/item0/$D | sed 's/_.*//' | sort | uniq -c | tr '\n' ' ')$(du -sh $T/item0 | cut -f1); keys $(basename $KEYS); $(date)"
+stamp() { gawk '{print strftime("%m-%d %H:%M:%S"), $0; fflush()}'; }
+COMMON="MQM_ITEM_CACHE=$T/item0 MQM_SYM_THREADS=$NT OMP_NUM_THREADS=$NT MQM_FLINT_THREADS=$NT MQM_ROWS_ACCEPT_PARTIAL=0.01 MQM_STOP_AFTER=rows MQM_POINT_BLOCK=4"
+summ() { grep -E "valley|selection|^rows: [0-9]+ (rows evaluated|of [0-9]+ candidates)|exact round|payload|what\(\)|Elapsed|Maximum res" $1 | grep -v PARTIAL | tail -14 | cut -c1-240; }
+# 1. control, no cut
+if [ ! -s $C/u/selection.txt ]; then
+  env $COMMON MQM_STAGE_CACHE=$C/u MQM_ROWS_SELECTION=$C/u/selection.txt MQM_ROWS_DUMP_CANDIDATES=$C/u/candidates.tsv \
+    taskset -c $CPUS /usr/bin/time -v $BIN bfss N=2 $LV $NT vacuum > $C/log/u.out 2> >(stamp > $C/log/u.err)
+  echo "== control exit=$? $(date)"; sleep 2; summ $C/log/u.err
+fi
+# 2. the cut, option (b)
+if [ ! -s $C/b/selection.txt ]; then
+  env $COMMON MQM_STAGE_CACHE=$C/b MQM_VALLEY=999,$Q2,$H2 MQM_VALLEY_ALL_SIDES=1 MQM_ROWS_EXACT_RESIDUES=$C/exactres_b \
+    MQM_ROWS_SELECTION=$C/b/selection.txt MQM_ROWS_DUMP_CANDIDATES=$C/b/candidates.tsv \
+    taskset -c $CPUS /usr/bin/time -v $BIN bfss N=2 $LV $NT vacuum > $C/log/b.out 2> >(stamp > $C/log/b.err)
+  echo "== cut q$Q2 h$H2 exit=$? $(date)"; sleep 2; summ $C/log/b.err
+fi
+# the exact rows made here (not among the seed's), kept for later runs
+ls $T/seed/*/item/*/ | grep '^exactrow_' | sort -u > $T/seedrows.txt
+ls $T/item0/$D | grep '^exactrow_' | sort -u | comm -23 - $T/seedrows.txt | while read b; do [ -e $C/exact_b/$b ] || cp $T/item0/$D/$b $C/exact_b/; done
+echo "new exact rows kept: $(ls $C/exact_b | wc -l)"
+ls -la $C/u $C/b; md5sum $C/u/rows_*.bin $C/b/rows_*.bin 2>/dev/null
+echo "end $(date)"

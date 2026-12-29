@@ -1,0 +1,14 @@
+#!/bin/bash
+#SBATCH -A ACCOUNT -p shared --nodes=1 --ntasks=1 --cpus-per-task=4 --mem=128G -t 1:00:00
+#SBATCH -o /path/to/scratch/BFSS/su3/logs/%x_%j.out
+# SU(3) runs, 2026-12-08: objective_x4.txt for the L12 scan export (post_k8/kx) from the
+# same affine map (post_exp/affine.npz) and the same cut keys (post_k8/kfr_state.pkl, 86 GB: loaded once, ~90 GB of
+# memory), checked by reproducing objective_x.txt / objective_y.txt character for character (kobj_extra.py).
+set -uo pipefail
+X=/path/to/scratch/BFSS/su3; R=$X/runs/L12-e7
+PY=/path/to/scratch/delta_sdpb/py312/bin/python3.12
+export OPENBLAS_NUM_THREADS=${SLURM_CPUS_PER_TASK:-4} OMP_NUM_THREADS=${SLURM_CPUS_PER_TASK:-4}
+echo "start $(date) host $(hostname) job $SLURM_JOB_ID"
+PYTHONPATH=$X/kfr2v19 /usr/bin/time -v $PY $X/ddscan/kobj_extra.py $R/post_k8/kfr_state.pkl $R/post_exp/affine.npz $R/post_k8/kx x4 \
+  "4:1/4374,5:-1/2187,6:-5/4374" 2> $X/logs/kobj12_$SLURM_JOB_ID.time
+echo "exit=$? $(date)"; grep -E "Elapsed|Maximum res" $X/logs/kobj12_$SLURM_JOB_ID.time

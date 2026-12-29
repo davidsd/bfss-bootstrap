@@ -1,0 +1,36 @@
+#!/bin/bash
+#SBATCH --nodes=1 --ntasks-per-node=1
+#SBATCH -o /path/to/scratch/BFSS/su3/logs/%x_%j.out
+# 2026-11-27: the exact rows of a rows stage in shards (engine e12, MQM_ROWS_EXACT_SHARD=i/N): one shard per
+# AMD package (32 threads, numactl), shards S0 and S1 of N on this node. Each shard runs the stage in the normal mode
+# (sector read, selection over the cached row jobs), settles only its own rows (whole grid contents, drawn the same way by
+# every shard), writes them into the item cache as each round ends, and stops without a payload. Afterwards one normal run
+# (su3rows_finish_sym.sb with BUNDLE=bin_e12 BINNAME=gram_bench.e12) reads every exact row from the cache and writes the
+# rows payload. At SU(3) L12 one process would need about a day for the exact rounds (32,936 open rows).
+# Environment as su3rows_finish_sym.sb's final run (MQM_ROWS_ACCEPT_PARTIAL etc. decide the selection, so they must agree).
+# usage: sbatch -J su3X<L> -p amdq -c 64 --mem=250000M -t 12:00:00 su3exact_sym.sb LEVEL TAG N S0 [S1]
+set -uo pipefail
+export PATH=/cm/shared/apps/slurm/current/bin:$PATH
+D=/path/to/scratch/BFSS/su3; L=$1; TAG=$2; N=$3; S0=$4; S1=${5:-}
+BUNDLE=${BUNDLE:-$D/bin_e12}; BINNAME=${BINNAME:-gram_bench.e12}; R=$D/runs/L$L-$TAG; J=${SLURM_JOB_ID:-x}
+T=/local1/$USER/$J; mkdir -p $T/bin $R/exact
+cp -r $BUNDLE/. $T/bin/ || { echo "cannot stage $BUNDLE"; exit 5; }
+BIN=$T/bin/$BINNAME
+echo "start $(date) host $(hostname) job $J level $L tag $TAG shards $S0 $S1 of $N binary $(md5sum < $BIN | cut -c1-12) (staged), libs: $(env -u LD_LIBRARY_PATH ldd $BIN | grep -c "$T/bin/lib")"
+unset LD_LIBRARY_PATH
+export LANG=C MQM_PROGRESS=1 MQM_KEYS_PHASES=1 MQM_ITEM_CACHE=$D/item_cache MQM_STAGE_CACHE=$R/cache MQM_MAX_DRAWS_FACTOR=400 \
+  MQM_ROWS_ACCEPT_PARTIAL=${ROWS_PARTIAL:-0.01}
+pkg_nodes() { lscpu -p=SOCKET,NODE | grep -v '^#' | awk -F, -v s=$1 '$1==s{print $2}' | sort -un | paste -sd, ; }
+NP=$(lscpu -p=SOCKET | grep -v '^#' | sort -un | wc -l); TH=$(( ${SLURM_CPUS_PER_TASK:-64} / NP ))
+q=0
+for s in $S0 $S1; do
+  numactl --cpunodebind=$(pkg_nodes $q) env MQM_ROWS_EXACT_SHARD=$s/$N MQM_SYM_THREADS=$TH OMP_NUM_THREADS=$TH MQM_FLINT_THREADS=$TH \
+    MQM_STOP_AFTER=rows /usr/bin/time -v $BIN bfss N=3 $L $TH vacuum > $R/exact/s${s}of${N}_$J.out 2> $R/exact/s${s}of${N}_$J.err &
+  q=$((q + 1))
+done
+wait
+for s in $S0 $S1; do
+  echo "== shard $s/$N"; grep -ahE "exact shard|exact round|rows evaluated|Elapsed|Maximum res|Exit status|what\(\)|error" $R/exact/s${s}of${N}_$J.err | cut -c1-240
+done
+rm -rf $T
+echo "end $(date)"

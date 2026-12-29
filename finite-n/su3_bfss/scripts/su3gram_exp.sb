@@ -1,0 +1,40 @@
+#!/bin/bash
+#SBATCH -A ACCOUNT -p large-shared --nodes=1 --ntasks=1 --cpus-per-task=64 --mem=1000G
+#SBATCH -o /path/to/scratch/BFSS/su3/logs/%x_%j.out
+# 2026-11-27: the L12 Gram step + prepare on a large-shared node of cluster A (1000 G of 2 TB: large-shared bills max(cores, memory), 1,024 G = 64 cores; up to 64 cores of one
+# package). cluster B 615839 (244 GiB) was OOM-killed in sector 42 at 57 of 136 probes; this run reads those 57 back
+# (gramrow file staged from cluster B with the 42 sector caches and the probe caches) and goes on. One process, threads =
+# the cores of the package holding most of the allocation (one process never crosses a socket), bound to those cores;
+# memory unbound (local NUMA nodes first). Output: $R/prep/sdp_x2max.bin, copied to cluster B for kfr + kexport_hp
+# (su3post_sym.sb skips the Gram when it exists).
+# usage: sbatch -J su3G12x -t 30:00:00 su3gram_exp.sb LEVEL TAG
+set -uo pipefail
+ulimit -c 0  # no core dumps: a 15.7 GB core of gram_bench landed in cluster A ~/su3bfss on 2026-11-25
+D=/path/to/scratch/BFSS/su3; L=$1; TAG=$2; R=$D/runs/L$L-$TAG; J=${SLURM_JOB_ID:-x}
+T=/scratch/$USER/job_$J; mkdir -p $T/bin $R/prep
+cp -r $D/bin_e11/. $T/bin/ || { echo "cannot stage the bundle"; exit 5; }
+BIN=$T/bin/gram_bench.e11
+unset LD_LIBRARY_PATH
+# queued before the staging ended (2026-11-27): wait for its marker, written after every file's size matched cluster B's
+M=$R/cache/STAGED_gram; w=0
+until [ -e $M ]; do [ $w -ge ${STAGE_WAIT:-5400} ] && { echo "no staging marker $M after $w s"; exit 7; }; sleep 30; w=$((w+30)); done
+echo "staging marker $(cat $M) (waited $w s)"
+echo "start $(date) host $(hostname) job $J level $L tag $TAG binary $(md5sum < $BIN | cut -c1-12); not found: $(ldd $BIN | grep -c 'not found')"
+A=$(grep Cpus_allowed_list /proc/self/status | cut -f2); echo "allowed: $A"
+# the allowed CPUs per package; take the package with most, bind to its allowed CPUs
+read -r PK LIST N < <(lscpu -p=CPU,SOCKET | grep -v '^#' | awk -F, -v a="$A" '
+  BEGIN{n=split(a,r,","); for(i=1;i<=n;i++){m=split(r[i],b,"-"); lo=b[1]; hi=(m==2?b[2]:b[1]); for(c=lo;c<=hi;c++) ok[c]=1}}
+  ($1 in ok){l[$2]=(l[$2]==""?$1:l[$2]","$1); k[$2]++}
+  END{best=-1; for(s in k) if(k[s]>bk){bk=k[s]; best=s}; print best, l[best], bk}')
+TH=$N; echo "package $PK: $TH cores of the allocation ($LIST)"
+[ "$TH" -ge 16 ] || { echo "refusing: only $TH cores in one package"; exit 64; }
+export LANG=C MQM_PROGRESS=1 MQM_ITEM_CACHE=$D/item_cache MQM_STAGE_CACHE=$R/cache
+numactl --physcpubind=$LIST env MQM_SYM_THREADS=$TH OMP_NUM_THREADS=$TH MQM_FLINT_THREADS=$TH MQM_GRAM_STEP=1 MQM_GRAM_RSS_NOW=1 \
+  MQM_SAVE_GRAM=$R/prep/gram.bin MQM_PREPARE=x2:max MQM_SAVE_SDP=$R/prep/sdp_x2max.bin \
+  /usr/bin/time -v $BIN bfss N=3 $L $TH vacuum > $R/prep/prep.out 2> $R/prep/prep.err
+echo "prepare exit=$? $(date)"
+grep -hE "gram step|^prepare" $R/prep/prep.out | cut -c1-300
+grep -hE "Elapsed|Maximum res" $R/prep/prep.err
+ls -la $R/prep
+rm -rf $T
+echo "end $(date)"

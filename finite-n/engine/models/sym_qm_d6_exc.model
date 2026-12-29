@@ -1,0 +1,84 @@
+# LOCAL TEST VARIANT (not part of the repository): sym_qm_d6 with the Spin(5) rotation generators Jrot, their quadratic
+# Casimir Cas, and a state for excited eigenstates in a fixed Spin(5) sector. Purpose: test whether a bootstrap of
+# positive-energy eigenstates finds them confined (x2 bounded at fixed E) in sectors with lambda2 >= 2 and not in
+# sectors with lambda2 <= 1 (the rotation-sector mechanism of the OpenAI preprint on the relative SU(2) BFSS
+# Hamiltonian, transplanted to D = 6).
+#
+# Everything but Jrot, Cas, the second closure, the parameters theta and cas and the state `sector` is sym_qm_d6.model.
+# Jrot is bfss.model's, with Spin(5) indices. With [Jrot[I, K], X[L]] = delta[I, L] X[K] - delta[K, L] X[I], Cas acts
+# on the Spin(5) sector of highest weight (l1, l2) as l1 (l1 + 3) + l2 (l2 + 1) (4 on the vector).
+#
+# The state `sector` is the normalised projector on the eigenspace H = theta, Cas = cas of the gauge-invariant space.
+# It commutes with H, Cas, Spin(5), SU(2)_R and every declared discrete symmetry, so its moments are invariant and every
+# applied symmetry is legitimate. Rows: stationarity, Gauss law, <O (H - theta)> = 0, <O (Cas - cas)> = 0 (the
+# `charge` clause, which the rows step applies to any named operator). No supersymmetry rows (Q does not annihilate a
+# positive-energy state), no global one-sided rows (the state is not a Spin(5) singlet).
+model sym_qm_d6_exc
+
+parameter N : integer
+parameter theta : rational
+parameter cas : rational
+
+group spin  : Spin(5) role=global
+group gauge : SU(N)   role=gauge
+rep V = spin.vector
+rep S = spin.spinor                       # real, 8 components
+rep C = spin.commutant                    # 3 quaternion units: SU(2)_R
+rep A = gauge.adjoint
+
+letter X   : boson   real rep=(V, A) weight=2 dagger=+1
+letter Pi  : boson   real rep=(V, A) weight=4 dagger=-1
+letter psi : fermion real rep=(S, A) weight=3 dagger=+1
+
+bracket X Pi = 1
+bracket Pi X = -1
+bracket psi psi = 2
+
+operator Q[al: S] odd antihermitian = - Gamma[I](al, be) Tr(Pi[I] psi[be])
+    + 1/4 GammaAS[I, J](al, be) Tr(X[I] X[J] psi[be])
+
+operator H even hermitian = - Tr(Pi[I] Pi[I])
+    - 1/16 Tr(X[I] X[J] X[I] X[J])
+    + 1/16 Tr(X[I] X[I] X[J] X[J])
+    - 1/8 Gamma[I](al, be) Tr(psi[al] X[I] psi[be])
+    + 1/8 Gamma[I](al, be) Tr(psi[al] psi[be] X[I])
+
+operator G[a: A] even hermitian = Tr([X[J], Pi[J]] Dual[a])
+    - 1/2 Tr(psi[ga] psi[ga] Dual[a])
+
+operator R[r: C] even hermitian = - 1/8 i Commutant[r](al, be) Tr(psi[al] psi[be])
+
+operator Jrot[I: V, K: V] even antihermitian = Tr(X[I] Pi[K]) - Tr(X[K] Pi[I])
+    - 1/8 GammaAS[I, K](al, be) Tr(psi[al] psi[be])
+
+operator Cas even hermitian = - 1/2 Jrot[I, K] Jrot[I, K]
+
+hamiltonian H
+supercharges Q
+gauge_generators G
+global_generators R, Jrot
+
+closure {Q[al], Q[be]} = -2 delta[al, be] H - Gamma[L](al, be) X[L, a] G[a]
+closure [Jrot[I, K], Q[al]] = 1/2 GammaAS[I, K](al, be) Q[be]
+
+symmetry fermion_parity
+symmetry gradings solve
+symmetry antiunitary K0 { X: -1 * delta(V), Pi: -1 * delta(V), psi: +1 * identity(S) }
+symmetry charge_conjugation { X: -transpose, Pi: -transpose, psi: -transpose }
+
+observable x2 = 1/(18 N^2) Tr(X[I] X[I])                       # sq: X.X/36 at N = 2
+observable K = - 1/(9 N^2) Tr(Pi[I] Pi[I])                      # sq: -Pi.Pi/72 at N = 2
+observable energy = H
+
+state sector {
+  gauge singlet
+  energy eigen theta
+  charge Cas = cas
+}
+
+# Any stationary state (a density commuting with H) in the sector: minimising energy bounds the bottom of the sector's
+# spectrum from below (0 at best where a continuum starts at threshold).
+state stationary {
+  gauge singlet
+  charge Cas = cas
+}

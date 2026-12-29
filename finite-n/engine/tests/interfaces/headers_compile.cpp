@@ -1,0 +1,28 @@
+// Compiles every interface header written so far together (docs/DESIGN.md §14: interfaces are written before any
+// implementation is assigned). It calls nothing, so it links before the implementations exist.
+#include "algebra/components.h"
+#include "algebra/weyl.h"
+#include "exact/dense.h"
+#include "exact/param_poly.h"
+#include "exact/qi.h"
+#include "exact/rational.h"
+#include "exact/sha256.h"
+#include "exact/sparse.h"
+#include "group/characters.h"
+#include "group/group.h"
+#include "model/ast.h"
+#include "model/check.h"
+#include "model/expand.h"
+#include "model/parse.h"
+#include "plan/plan.h"
+#include "runner/commands.h"
+#include "runner/record.h"
+#include "runner/store.h"
+#include "steps/characters/characters_step.h"
+#include "steps/check/check_step.h"
+#include "steps/plan/plan_step.h"
+#include "tensor/basis.h"
+#include "tensor/clifford.h"
+#include "tensor/primitives.h"
+
+int main() { return 0; }

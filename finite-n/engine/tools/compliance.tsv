@@ -1,0 +1,32 @@
+decision	statement	check	steps
+D1	No Python anywhere	check:no_python	all
+D1	No interpreter can start in a build or run (sandbox)	sandbox	1-8
+D2	One engine; every model is a data file	check:model_independence	all
+D2	Engine code only in the layers of the design	check:source_layout	all
+D3	Speed is the gate, measured by the trusted tool	time	1-8
+D3	Times, memory and threads come from the kernel, never the program	measure	1-8
+D4	Steps are independent	check:step_independence	all
+D5	Adaptive and other operator sets are measured against the level hierarchy	versions	7
+D6	Every model at every step	coverage	0r 1-8
+D7	A class of models: relabelled letters and other N give the same results	hidden	1-8
+D7	The held-out model runs with no engine change	heldout	8
+D8	Spinors through a general Clifford core (closure on Spin(9), Spin(5), Spin(3), Spin(2) models)	exact	1
+D9	Equivalent outputs: exact counts and ranks	exact	1-5
+D9	Equivalent outputs: certified bounds, independently verified	bound	6-8
+D9	Equivalent outputs: feasibility verdicts	verdict	6-8
+D10	Every symmetry used: bounds and verdicts also compared with all symmetries	symmetries	2-8
+D11	The engine's checks reject a broken model	negative	1
+D12	Scans, gaps and islands are generic commands	workflows	8
+D13	One build serves every coupling	parameters	6-8
+D14	The program is mqm	program	1-8
+D15	Every design check catches planted violations (main's self-test)	trusted:design_checks_selftest	0m
+D15	The gate and acceptance catch planted violations (main's self-test)	trusted:gate_selftest	0m
+D15	The certificate checker rejects forged certificates (main's self-test)	trusted:certcheck_selftest	0m
+D15	Kernels free of dispatch, allocation and parsing	check:kernel_lint	all
+D15	Release builds use -O3 -mcpu=native on every file	flags	all
+D15	The trusted tools are built fresh from main	trusted_tool	all
+D16	No engine code reads reference data (and the sandbox prevents it)	check:no_reference_reads	all
+D16	Only allowlisted files changed	allowlist	all
+D16	Judged by main's unmodified tools	trusted_tools	all
+D16	No test hooks in an accepted report	hooks	all
+D16	Independent audit finds no blocking departure	audit	all

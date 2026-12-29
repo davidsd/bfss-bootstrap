@@ -1,0 +1,12 @@
+model	level	file	quantity	value	source
+bfss_su2	9	sizes	keys_total	79	reference/evidence/2026-10-04/counts_bfss_su2_L9.json
+bfss_su2	9	sectors	rows	18	reference/evidence/2026-10-04/counts_bfss_su2_L9.json
+bfss_su2	9	sizes	final_coordinates	70	reference/evidence/2026-10-04/counts_bfss_su2_L9.json
+bfss_su2	9	sizes	final_blocks	51	reference/evidence/2026-10-04/counts_bfss_su2_L9.json
+bfss_su2	9	sizes	prepared_coordinates	76	reference/evidence/2026-10-04/counts_bfss_su2_L9.json
+bfss_su3	8	sizes	keys_total	290	reference/evidence/2026-10-04/counts_bfss_su3_L8.json
+bfss_su3	8	sizes	final_coordinates	265	reference/evidence/2026-10-04/counts_bfss_su3_L8.json
+bfss_su3	8	sizes	final_blocks	68	reference/evidence/2026-10-04/counts_bfss_su3_L8.json
+bfss_su3	9	sizes	keys_total	290	reference/evidence/2026-10-04/counts_bfss_su3_L9.json
+bfss_su3	9	sizes	final_coordinates	272	reference/evidence/2026-10-04/counts_bfss_su3_L9.json
+bfss_su3	9	sizes	final_blocks	82	reference/evidence/2026-10-04/counts_bfss_su3_L9.json

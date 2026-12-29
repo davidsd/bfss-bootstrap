@@ -1,0 +1,30 @@
+start Mon Dec  7 04:45:52 PST 2026 host NODE job 56304723 binary e7fb65389a03 dir /path/to/scratch/BFSS/su4/runs/L12-rows/rlist2-56304723
+engine digest 51e7f70d9a8499d002dee4efc7c9710b1f2ae2042f74bb66ff9882460f159cef
+alias /path/to/scratch/BFSS/su4/item_cache_L12/51e7f70d9a8499d002dee4efc7c9710b1f2ae2042f74bb66ff9882460f159cef.alias -> 4a1349b9872b79765fa81ed9a13d5929562e44000052ccf9ec29f89261562eda
+item cache /path/to/scratch/BFSS/su4/item_cache_L12/4a1349b9872b79765fa81ed9a13d5929562e44000052ccf9ec29f89261562eda: 91 files
+exit=134 Mon Dec  7 04:50:00 PST 2026 (1 expected: listed, stopping)
+/cm/local/apps/slurm/var/spool/job56304723/slurm_script: line 40: 1881654 Terminated              ( while :; do
+    P=$(pgrep -u $USER -x gram_bench.n53 | head -1); [ -n "$P" ] && echo "$(date +%T) rss $(awk '/VmRSS/{printf "%.2f GB", $2/1048576}' /proc/$P/status 2>/dev/null)" >> $R/rss.log; sleep 30;
+done )
+keys cached: 48 of 48
+rows: MQM_ROWS_LIST_SPACES: the sectors' pivot bases not built (no non-scalar symmetry)
+rows: 48 sectors read, 0.0 s
+rows: 185 spaces, 161 to certify, 193 jobs
+  what():  rows: MQM_ROWS_LIST_SPACES: listed, stopping
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 4:05.27
+	Maximum resident set size (kbytes): 142655444
+to certify: 161 spaces, 421771 multipliers; ready: 24 spaces, 4273 multipliers
+largest to certify:
+rows: space Q on #open0:1,Pi:1,X:5,psi:3: 92687 multipliers, TO CERTIFY
+rows: space Q on #open0:1,X:7,psi:3: 61352 multipliers, TO CERTIFY
+rows: space Q on #open0:1,X:4,psi:5: 54929 multipliers, TO CERTIFY
+rows: space Q on #open0:1,Pi:2,X:3,psi:3: 37545 multipliers, TO CERTIFY
+rows: space Q on #open0:1,Pi:1,X:2,psi:5: 26899 multipliers, TO CERTIFY
+rows: space Q on #open0:1,Pi:2,X:6,psi:1: 21530 multipliers, TO CERTIFY
+rows: space Q on #open0:1,Pi:1,X:8,psi:1: 21237 multipliers, TO CERTIFY
+rows: space Q on #open0:1,Pi:3,X:4,psi:1: 8898 multipliers, TO CERTIFY
+rows: space Q on #open0:1,X:10,psi:1: 7075 multipliers, TO CERTIFY
+rows: space H on X:5,psi:4: 6935 multipliers, TO CERTIFY
+rows: space H on Pi:1,X:6,psi:2: 6720 multipliers, TO CERTIFY
+rows: space H on Pi:1,X:3,psi:4: 6131 multipliers, TO CERTIFY
+item cache files after: 91 (before 91)

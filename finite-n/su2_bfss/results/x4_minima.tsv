@@ -1,0 +1,3 @@
+level	x4_min	x2_at_min	K_at_min	solver	files (in x4/)
+8	0.0814898513157	0.2777412477	0.3742048732	engine (gram_bench), SDPA-DD, epsilonStar 1e-20	L8_scan_x2_x4.jsonl, L8_scan_K_x4.jsonl
+9	0.0819827397429	0.2787987675	0.3751506292	engine (gram_bench), SDPA-DD, epsilonStar 1e-20	L9_scan_x2_x4.jsonl, L9_scan_K_x4.jsonl

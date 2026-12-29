@@ -1,0 +1,62 @@
+#!/bin/bash
+#SBATCH -A ACCOUNT -p shared --nodes=1 --ntasks-per-node=1
+#SBATCH -o /path/to/scratch/BFSS/su4/logs/%x_%j.out
+#SBATCH --signal=B:TERM@120
+# su4keys1d.sb (2026-12-04 evening; = su4keys1c.sb, the settings line also lists MQM_POOL_FACTOR (build n52: price K times the pool, offer its cheapest part) and MQM_DEBUG_PRICES (per pool and per round prices, diagnosis only)). su4keys1c.sb: = su4keys1b.sb with build n51's checkpoints on: MQM_KEYS_CKPT=1, the search
+# saved to <entry>.ckpt every MQM_KEYS_CKPT_SECONDS (default here 3600) and resumed from it when a job of the same sector
+# starts again, on any node and thread count; and claims of hosts where no job of mine runs are removed at the start, so
+# a resubmitted sector is not skipped as claimed by its killed predecessor. su4keys1b.sb: + a settings line, MQM_STALL_POINTS etc. by sbatch --export=ALL,VAR=value) su4keys1.sb (2026-12-03): ONE key sector (or a short list) of SU(4) level L per job, on the shared
+# partition with the job's own cores, memory and limit (a sector is saved only when finished and nothing inside it is
+# resumable: the limit must cover the whole sector; a node with a common deadline for several sectors loses them
+# together). Fill mode into su4/item_cache_L12 (claims: a sector another job holds is skipped). The fermionic sectors
+# of weight 12 by monomial pivots, as su4keys12.sb. keys.err: a progress line a minute and the phase times
+# (MQM_KEYS_PHASES); rss.log: the resident size once a minute. TERM 120 s before the limit: last lines, claim removed.
+# usage: sbatch -J su4k1<tag> --cpus-per-task=C --mem=..G -t HH:MM:SS su4keys1d.sb LEVEL BUILD "LABEL[;LABEL..]" TAG
+set -u; ulimit -c 0
+[ -n "${SU4_D:-}" ] || { module purge; module load slurm cpu/0.21.2a gcc/13.3.0/t46rsdv; }
+L=$1; B=$2; SEC=$3; TAG=$4
+W=${SU4_W:-$HOME/su4bfss}; D=${SU4_D:-/path/to/scratch/BFSS/su4}; BIN=$D/bin/gram_bench.$B
+IC=$D/item_cache_L12; R=$D/runs/L$L-keys/$TAG-${SLURM_JOB_ID:-0}; TH=${SLURM_CPUS_PER_TASK:-1}
+[ -x $BIN ] || { echo "no $BIN"; exit 2; }
+mkdir -p $R $IC; cd $R
+export LD_LIBRARY_PATH=$W/deps/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH} LANG=C MQM_PROGRESS=1
+MF="X:7,psi:2=pivots;Pi:1,X:1,psi:6=pivots;Pi:1,X:4,psi:4=pivots;Pi:1,X:7,psi:2=pivots;Pi:2,X:2,psi:4=pivots;Pi:2,X:5,psi:2=pivots;Pi:3,X:3,psi:2=pivots;Pi:3,psi:4=pivots;Pi:4,X:1,psi:2=pivots;X:3,psi:6=pivots;X:6,psi:4=pivots;X:9,psi:2=pivots;psi:8=pivots"
+DG=""  # (1c: always this binary's own digest folder, by a probe: n51's differs from n48's)
+{ PR=$R/digest_probe; mkdir -p $PR; MQM_ITEM_CACHE=$PR MQM_STOP_AFTER=keys $BIN bfss N=4 2 1 vacuum > /dev/null 2>&1; DG=$(ls $PR | grep -E '^[0-9a-f]{64}$' | head -1); rm -rf $PR; }
+[ -n "$DG" ] || { echo "no engine digest"; exit 5; }
+mkdir -p $IC/$DG
+MINE=$(squeue -h -u $USER -t R -o %N 2>/dev/null) && MYHOSTS=" $(echo "$MINE" | xargs -r -n1 scontrol show hostnames | sort -u | tr '\n' ' ')" || MYHOSTS=""
+for c in $IC/$DG/*.claim; do  # claims of processes of this host that no longer run, and of hosts where no job of mine runs
+  [ -f "$c" ] || continue; read -r h p < "$c"
+  if [ "$h" = "$(hostname)" ]; then
+    ! kill -0 "$p" 2>/dev/null && { echo "claim of the dead process $p removed ($(basename $c))"; rm -f "$c"; }
+  elif [ -n "$MYHOSTS" ] && [[ "$MYHOSTS" != *" $h "* ]]; then
+    echo "claim of $h (no job of mine runs there) removed ($(basename $c))"; rm -f "$c"
+  fi
+done
+echo "start $(date) host $(hostname) level $L build $B binary $(md5sum < $BIN | cut -c1-12) sectors [$SEC] threads $TH mem ${SLURM_MEM_PER_NODE:-?} MB cores [$(grep -m1 Cpus_allowed_list /proc/self/status | cut -f2)] dir $R cache $IC/$DG ($(ls $IC/$DG | grep -c '^keys_.*bin$') key entries, $(ls $IC/$DG | grep -c claim) claims)"
+export MQM_KEYS_CKPT=1 MQM_KEYS_CKPT_SECONDS=${MQM_KEYS_CKPT_SECONDS:-3600}
+echo "settings: $(env | grep -E "^MQM_(STALL_POINTS|TAIL_AFTER_EMPTY|TAIL_FROM_START|NO_POINTS|NO_TAIL_TRIGGER|MAX_DRAWS_FACTOR|KEYS_CKPT|KEYS_CKPT_SECONDS|POOL_FACTOR|DEBUG_PRICES|FAMILY_[A-Z_]+)=" | sort | tr "\n" " ")(unset: the engine defaults)"
+env MQM_ITEM_CACHE=$IC MQM_KEYS_FILL=largest MQM_KEYS_SECTORS="$SEC" MQM_KEYS_METHOD_FOR="$MF" MQM_KEYS_PHASES=1 MQM_MAX_DRAWS_FACTOR=400 \
+  MQM_SYM_THREADS=$TH OMP_NUM_THREADS=$TH /usr/bin/time -v $BIN bfss N=4 $L $TH vacuum > $R/keys.out 2> $R/keys.err &
+TPID=$!
+( while :; do
+    G=$(pgrep -P $TPID | head -1)
+    [ -n "$G" ] && echo "$(date +%s) $(date +%H:%M:%S) pid $G $(ps -p $G -o rss=,nlwp=,pcpu= | awk '{printf "rss %.2f GB thr %s cpu %s", $1/1048576, $2, $3}')"
+    sleep 60
+  done ) >> $R/rss.log 2>&1 &
+SAMPLER=$!
+finish() {
+  echo "== TERM $(date): the limit is near; last lines:"; grep -hE "^pivots r=|keys: fill" $R/keys.err | tail -3 | cut -c1-420
+  G=$(pgrep -P $TPID | head -1)
+  [ -n "$G" ] && { kill -TERM $G; sleep 5; kill -KILL $G 2>/dev/null; for c in $IC/$DG/*.claim; do [ -f "$c" ] && read -r h p < "$c" && [ "$h" = "$(hostname)" ] && [ "$p" = "$G" ] && rm -f "$c" && echo "claim $(basename $c) removed"; done; }
+  kill $SAMPLER 2>/dev/null; echo "end $(date)"; exit 0
+}
+trap finish TERM
+wait $TPID; rc=$?
+kill $SAMPLER 2>/dev/null
+echo "== exit=$rc $(date); $(grep -hE 'Maximum res|Elapsed' $R/keys.err | tr -s ' \t' ' ' | tr '\n' ';')"
+grep -hE "keys: fill: sector .* rank|pivots done|claimed elsewhere|resumed from|checkpoint NOT|what\(\)|terminate" $R/keys.err | cut -c1-420
+echo "checkpoints written: $(grep -c "checkpoint written" $R/keys.err); left: $(ls $IC/$DG/*.ckpt 2>/dev/null | tr "\n" " ")"
+echo "cache: $(ls $IC/$DG | grep -c '^keys_.*bin$') key entries, $(ls $IC/$DG | grep -c claim) claims"
+echo "end $(date)"

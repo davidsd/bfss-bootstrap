@@ -1,0 +1,6 @@
+#!/bin/bash
+#SBATCH -A ACCOUNT --nodes=1 --ntasks-per-node=1
+#SBATCH -o /path/to/scratch/BFSS/su3/logs/%x_%j.out
+# 2026-11-25: thin wrapper, so the rows driver (~/su3bfss/su3rows_clusterA.sb, read when the job starts) can
+# still change while this waits in the queue. usage: sbatch -J su3R<L> -p compute -c 128 --mem=240G -t .. su3rowsjob_clusterA.sb LEVEL TAG
+exec bash $HOME/su3bfss/su3rows_clusterA.sb "$@"

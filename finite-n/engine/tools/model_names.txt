@@ -1,0 +1,21 @@
+# Names that engine sources (src/) may never contain (docs/DESIGN.md D2, D7; tools/check_model_independence.sh).
+# One per line, matched case-insensitively as whole words. Every model file in models/ adds its own name as well.
+bfss
+bfss_su2
+bfss_su3
+bfss_sun
+bfss_deformed
+bfss_deformed_su2
+ym
+ym_su2
+sym_qm
+sym_qm_d3
+sym_qm_d4
+sym_qm_d6
+d0d4
+berkooz
+douglas
+maldacena
+milekhin
+D_VEC
+S_SPIN

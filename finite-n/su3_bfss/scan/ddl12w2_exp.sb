@@ -1,0 +1,34 @@
+#!/bin/bash
+#SBATCH -A ACCOUNT -p compute --nodes=1 --ntasks-per-node=1 --cpus-per-task=128 --mem=249208M -t 4:00:00
+#SBATCH -o /path/to/scratch/BFSS/su3/logs/%x_%j.out
+# ddl12w2_exp.sb (2026-11-29): a worker for the SU(3) L12 (x2, K) scan that takes directions one after
+# the other for as long as its time allows: the first k of TODO (default runs/L12-e7/scan144/todo.txt: one k of 144
+# per line, in the order wanted, # lines ignored; re-read before every direction, so the list can grow) without
+# result (k<k>.json) and without lock (k<k>.lock), solved by ddl12e_exp.sb on this job's cores. Stops when the list
+# is done, when fewer than MINLEFT minutes remain (default 50), or at the first failure. No TODO file: exits at once.
+# usage: sbatch -J ddL12w ddl12w2_exp.sb
+#        sbatch -J ddL12w -p large-shared --mem=200G -t 6:00:00 ddl12w2_exp.sb        (2 running jobs per user there)
+set -u
+X=/path/to/scratch/BFSS/su3; D=$X/ddscan; N=${N:-144}
+OUT=${OUT:-$X/runs/L12-e7/scan$N}; TODO=${TODO:-$OUT/todo.txt}; RUN=${RUN:-$D/ddl12e_exp.sb}; MINLEFT=${MINLEFT:-50}
+[ -s $TODO ] || { echo "$(date): no $TODO, nothing to do"; exit 0; }
+left() { squeue -h -j $SLURM_JOB_ID -o %L | awk -F'[-:]' '{n=NF; s=$n+60*$(n-1); if(n>=3)s+=3600*$(n-2); if(n>=4)s+=86400*$(n-3); print int(s/60)}'; }
+done_n=0
+while true; do
+  K=""
+  for k in $(grep -v '^#' $TODO); do
+    [ -s $OUT/k$k.json ] && continue
+    [ -d $OUT/k$k.lock ] && continue
+    K=$k; break
+  done
+  [ -z "$K" ] && { echo "$(date): every direction of $TODO is done or taken ($done_n by this job)"; exit 0; }
+  l=$(left); [ "${l:-0}" -lt $MINLEFT ] && { echo "$(date): $l min left, not starting direction $K ($done_n done by this job)"; exit 0; }
+  echo "$(date): direction $K of $N ($l min left)"
+  bash $RUN $N $K ${PARAM:-}; rc=$?
+  if [ -s $OUT/k$K.json ]; then done_n=$((done_n + 1)); python3 -c "
+import json,sys
+r=json.load(open(sys.argv[1])); print('   result:', r['phase'], 'iterations', r['iterations'], 'h', r['h'][:20], 'point', r['x'][:14], r['y'][:14], 'seconds', r['seconds'])" $OUT/k$K.json
+  elif grep -q "^$SLURM_JOB_ID " $OUT/k$K.lock/job 2>/dev/null || [ $rc -ne 0 ]; then
+    echo "$(date): direction $K left no result here (exit $rc); stopping"; exit 1
+  fi
+done

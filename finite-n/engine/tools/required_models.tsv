@@ -1,0 +1,8 @@
+model	file	set	n_parameter	n3_same_as
+bfss_su2	bfss	N=2	N	bfss_su3
+bfss_su3	bfss	N=3	-	-
+ym_su2	ym	N=2,d=3	N	-
+bfss_deformed_su2	bfss_deformed	N=2	N	-
+sym_qm_d6	sym_qm_d6	N=2	N	-
+sym_qm_d4	sym_qm_d4	N=2	N	-
+sym_qm_d3	sym_qm_d3	N=2	N	-

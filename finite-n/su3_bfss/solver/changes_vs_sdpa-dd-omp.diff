@@ -1,0 +1,1693 @@
+diff --git a/sdpa_dataset.cpp b/sdpa_dataset.cpp
+index 6f50524..90ba570 100644
+--- a/sdpa_dataset.cpp
++++ b/sdpa_dataset.cpp
+@@ -22,6 +22,8 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307 USA
+ /* MODIFIED from upstream (GPLv2 2a notice), 2026-08-06: Solutions::update() records WHY it failed (step-length collapse vs. loss of positive definiteness) in Solutions::notPositiveDefinite. See git log. */
+ 
+ #include <sdpa_dataset.h>
++#include "sdpa_blockpar.h"
++#include "sdpa_ddkern.h"
+ #include <sdpa_parts.h>
+ 
+ namespace sdpa {
+@@ -507,11 +509,52 @@ void InputData::initialize_index(int SDP_nBlock, int SOCP_nBlock, int LP_nBlock,
+     initialize_index_LP(LP_nBlock, com);
+ }
+ 
++#ifdef _OPENMP
++/* su3 (2026-12-02): the entries the constraints A_0 .. A_{m-1} store over their SDP and LP blocks (a DENSE block
++   counts n^2), i.e. the dd multiply-adds of one sweep of multi_InnerProductToA or multi_plusToA. Counted once per
++   problem (the data do not change during a solve); called only outside parallel regions. */
++static double su3_constraint_work(InputData &d, int m) {
++    static const InputData *key = NULL;
++    static const SparseLinearSpace *keyA = NULL;
++    static int keym = -1;
++    static double w = 0.0;
++    if (key != &d || keyA != d.A || keym != m) {
++        w = 0.0;
++        for (int i = 0; i < m; i++) {
++            const SparseLinearSpace &Ai = d.A[i];
++            for (int l = 0; l < Ai.SDP_sp_nBlock; ++l) {
++                const SparseMatrix &B = Ai.SDP_sp_block[l];
++                w += (B.type == SparseMatrix::DENSE) ? (double)B.nRow * (double)B.nCol : (double)B.NonZeroCount;
++            }
++            w += (double)Ai.LP_sp_nBlock;
++        }
++        key = &d;
++        keyA = d.A;
++        keym = m;
++    }
++    return w;
++}
++#endif
++
+ //   retVec_i := A_i bullet xMat (for i)
+ void InputData::multi_InnerProductToA(DenseLinearSpace &xMat, Vector &retVec) {
+     dd_real ip;
+ 
+     retVec.setZero();
++#ifdef _OPENMP
++    // su3 (2026-11-29): one constraint a task (each inner product is computed by one thread, as below);
++    // 2026-12-02: only with work enough for the team (sdpa_par_team: the constraints' stored entries in all)
++    const int team_ = sdpa_par_team(su3_constraint_work(*this, retVec.nDim), retVec.nDim);
++    if (team_ > 1) {
++#pragma omp parallel for schedule(dynamic, 4) num_threads(team_)
++        for (int i = 0; i < retVec.nDim; i++) {
++            dd_real ip_;
++            Lal::let(ip_, '=', A[i], '.', xMat);
++            retVec.ele[i] = ip_;
++        }
++        return;
++    }
++#endif
+     for (int i = 0; i < retVec.nDim; i++) {
+         Lal::let(ip, '=', A[i], '.', xMat);
+         retVec.ele[i] = ip;
+@@ -521,6 +564,36 @@ void InputData::multi_InnerProductToA(DenseLinearSpace &xMat, Vector &retVec) {
+ //   retMat := \sum_{i} A_i xVec_i
+ void InputData::multi_plusToA(Vector &xVec, DenseLinearSpace &retMat) {
+     retMat.setZero();
++#ifdef _OPENMP
++    // su3 (2026-11-29): one block a task. A block's sum runs over its constraints in increasing i (SDP_constraint is
++    // built in that order), which is the order the loop below gives every entry: the same result bit for bit.
++    // 2026-12-02: only with work enough for the team (sdpa_par_team: the constraints' stored entries in all)
++    const int team_ = (SDP_nBlock >= 2 && SDP_nConstraint != NULL && retMat.SDP_nBlock == SDP_nBlock)
++                          ? sdpa_par_team(su3_constraint_work(*this, xVec.nDim), SDP_nBlock)
++                          : 1;
++    if (team_ > 1) {
++#pragma omp parallel for schedule(dynamic, 1) num_threads(team_)
++        for (int l = 0; l < SDP_nBlock; ++l) {
++            DenseMatrix &ret = retMat.SDP_block[l];
++            for (int k = 0; k < SDP_nConstraint[l]; ++k) {
++                const int i = SDP_constraint[l][k];
++                SparseMatrix &Ai = A[i].SDP_sp_block[SDP_blockIndex[l][k]];
++                if (Ai.type == SparseMatrix::DENSE && ret.type == DenseMatrix::DENSE && Ai.nRow == ret.nRow && Ai.nCol == ret.nCol) {
++                    ddk::axpy((size_t)ret.nRow * (size_t)ret.nCol, xVec.ele[i], Ai.de_ele, ret.de_ele);
++                } else {
++                    Lal::plus(ret, ret, Ai, &xVec.ele[i]);
++                }
++            }
++        }
++        for (int i = 0; i < xVec.nDim; i++) {
++            for (int l = 0; l < A[i].LP_sp_nBlock; ++l) {
++                const int index = A[i].LP_sp_index[l];
++                retMat.LP_block[index] = retMat.LP_block[index] + A[i].LP_sp_block[l] * xVec.ele[i];
++            }
++        }
++        return;
++    }
++#endif
+     for (int i = 0; i < xVec.nDim; i++) {
+         Lal::let(retMat, '=', retMat, '+', A[i], &xVec.ele[i]);
+     }
+diff --git a/sdpa_io.cpp b/sdpa_io.cpp
+index c09dd5e..2b8b660 100644
+--- a/sdpa_io.cpp
++++ b/sdpa_io.cpp
+@@ -29,6 +29,13 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307 USA
+ /* MODIFIED from upstream (GPLv2 2a notice), 2026-08-05: the decimal-token REWRITE is now guarded by the mantissa-digit count; validation is unchanged. See git log. */
+ /* MODIFIED from upstream (GPLv2 2a notice), 2026-08-06: sparse records are read one LINE at a time and must carry exactly five fields; mDIM/nBLOCK/bLOCKsTRUCT are range-checked before they drive allocations; the sparse initial-point reader bounds the block index and maps an LP block through blockNumber[] as the data reader always did. Diagnostics carry the line number. See git log. */
+ #include <sdpa_io.h>
++#include <fcntl.h>
++#include <string>
++#include <unistd.h>
++#include <vector>
++#ifdef _OPENMP
++#include <omp.h>
++#endif
+ #include <vector>
+ #include <algorithm>
+ #include <cctype>
+@@ -785,6 +792,22 @@ void IO::read(FILE *fpData, int m, int SDP_nBlock, int *SDP_blockStruct, int SOC
+     read(fpData, inputData.b);
+     long position = ftell(fpData);
+ 
++    // su3 (2026-11-29): C and A from the binary cache when SDPA_DATA_CACHE names an existing file
++    {
++        const char *cache = getenv("SDPA_DATA_CACHE");
++        if (cache != NULL && cache[0] != 0) {
++            FILE *fc = fopen(cache, "rb");
++            if (fc != NULL) {
++                fclose(fc);
++                if (!loadDataCache(cache, inputData, m, SDP_nBlock, SDP_blockStruct, LP_nBlock)) {
++                    rError("io:: the data cache " << cache << " cannot be read or is of another problem");
++                }
++                dataCacheLoaded = true;
++                return;
++            }
++        }
++    }
++
+     // C,A must be accessed "double".
+ 
+     //   initialize block struct of C and A
+@@ -1564,4 +1587,228 @@ void IO::displayDenseLinarSpaceLast(DenseLinearSpace &aMat, int nBlock, int *blo
+     fprintf(fpout, "}\n");
+ }
+ 
++/* su3 (2026-11-29): added. The data as a binary file.
++
++   Reading the text of a large dense problem is the solver's slowest serial step (the L11 scan, 455 MB: 30 s; SU(3) L12,
++   130 GB: hours), and a scan solves the same C and A with many objectives. SDPA_DATA_CACHE=FILE: when FILE does not
++   exist it is written after the text has been read and the matrices changed to dense where the solver does so; when it
++   exists, C and A are read from it (blocks in threads, each allocated by the thread that reads it) and the text file
++   is used for its head only: title, m, the blocks and the objective vector.
++
++   Layout (little endian, 8-byte integers): "SDPADD-CACHE-1\n\0"; m, SDP_nBlock, LP_nBlock; SDP_blockStruct; then for C
++   and A[0 .. m-1]: SDP_sp_nBlock, LP_sp_nBlock; SDP_sp_index; per block (type: 0 sparse, 1 dense; NonZeroCount;
++   NonZeroEffect; the offset of its data); LP_sp_index; the LP values (dd). A dense block's data are its nRow x nCol
++   dd_real (column-major, both triangles); a sparse block's are NonZeroCount pairs of 32-bit (row, column), then
++   the values. A generator may write the same layout directly (elim/hpmap.c, mode sdpacache). */
++bool IO::dataCacheLoaded = false;
++
++namespace {
++const char SDPA_CACHE_MAGIC[16] = {'S', 'D', 'P', 'A', 'D', 'D', '-', 'C', 'A', 'C', 'H', 'E', '-', '1', '\n', 0};
++
++struct CacheBlock {
++    long long type, count, effect, offset;
++};
++
++bool cache_pread(int fd, void *buf, size_t len, long long off) {
++    char *p = (char *)buf;
++    while (len > 0) {
++        const ssize_t r = pread(fd, p, len > ((size_t)1 << 30) ? ((size_t)1 << 30) : len, (off_t)off);
++        if (r <= 0) {
++            return false;
++        }
++        p += r, len -= (size_t)r, off += r;
++    }
++    return true;
++}
++} // namespace
++
++bool IO::dumpDataCache(const char *path, InputData &inputData, int m, int SDP_nBlock, int *SDP_blockStruct, int LP_nBlock) {
++    std::string tmp = std::string(path) + ".tmp";
++    FILE *f = fopen(tmp.c_str(), "wb");
++    if (f == NULL) {
++        return false;
++    }
++    // sizes: head, then one index record per space, then the data
++    long long off = 16 + 8 * 3 + 8LL * SDP_nBlock;
++    for (int s = 0; s <= m; ++s) {
++        SparseLinearSpace &sp = (s == 0) ? inputData.C : inputData.A[s - 1];
++        off += 16 + 8LL * sp.SDP_sp_nBlock + 32LL * sp.SDP_sp_nBlock + 8LL * sp.LP_sp_nBlock + 16LL * sp.LP_sp_nBlock;
++    }
++    bool ok = fwrite(SDPA_CACHE_MAGIC, 1, 16, f) == 16;
++    long long head[3] = {m, SDP_nBlock, LP_nBlock};
++    ok = ok && fwrite(head, 8, 3, f) == 3;
++    for (int l = 0; l < SDP_nBlock; ++l) {
++        long long v = SDP_blockStruct[l];
++        ok = ok && fwrite(&v, 8, 1, f) == 1;
++    }
++    for (int s = 0; s <= m && ok; ++s) {
++        SparseLinearSpace &sp = (s == 0) ? inputData.C : inputData.A[s - 1];
++        long long cnt[2] = {sp.SDP_sp_nBlock, sp.LP_sp_nBlock};
++        ok = ok && fwrite(cnt, 8, 2, f) == 2;
++        for (int l = 0; l < sp.SDP_sp_nBlock; ++l) {
++            long long v = sp.SDP_sp_index[l];
++            ok = ok && fwrite(&v, 8, 1, f) == 1;
++        }
++        for (int l = 0; l < sp.SDP_sp_nBlock; ++l) {
++            SparseMatrix &M = sp.SDP_sp_block[l];
++            CacheBlock cb;
++            cb.type = (M.type == SparseMatrix::DENSE) ? 1 : 0;
++            cb.count = M.NonZeroCount, cb.effect = M.NonZeroEffect, cb.offset = off;
++            ok = ok && fwrite(&cb, 8, 4, f) == 4;
++            off += (cb.type == 1) ? 16LL * M.nRow * M.nCol : 24LL * M.NonZeroCount;
++        }
++        for (int l = 0; l < sp.LP_sp_nBlock; ++l) {
++            long long v = sp.LP_sp_index[l];
++            ok = ok && fwrite(&v, 8, 1, f) == 1;
++        }
++        if (sp.LP_sp_nBlock > 0) {
++            ok = ok && fwrite(sp.LP_sp_block, 16, sp.LP_sp_nBlock, f) == (size_t)sp.LP_sp_nBlock;
++        }
++    }
++    for (int s = 0; s <= m && ok; ++s) {
++        SparseLinearSpace &sp = (s == 0) ? inputData.C : inputData.A[s - 1];
++        for (int l = 0; l < sp.SDP_sp_nBlock && ok; ++l) {
++            SparseMatrix &M = sp.SDP_sp_block[l];
++            if (M.type == SparseMatrix::DENSE) {
++                const size_t len = (size_t)M.nRow * (size_t)M.nCol;
++                ok = fwrite(M.de_ele, 16, len, f) == len;
++            } else {
++                for (int q = 0; q < M.NonZeroCount && ok; ++q) {
++                    int rc[2] = {M.row_index[q], M.column_index[q]};
++                    ok = fwrite(rc, 4, 2, f) == 2;
++                }
++                if (M.NonZeroCount > 0) {
++                    ok = ok && fwrite(M.sp_ele, 16, M.NonZeroCount, f) == (size_t)M.NonZeroCount;
++                }
++            }
++        }
++    }
++    ok = (fclose(f) == 0) && ok;
++    if (!ok) {
++        remove(tmp.c_str());
++        return false;
++    }
++    return rename(tmp.c_str(), path) == 0;
++}
++
++bool IO::loadDataCache(const char *path, InputData &inputData, int m, int SDP_nBlock, int *SDP_blockStruct, int LP_nBlock) {
++    const int fd = open(path, O_RDONLY);
++    if (fd < 0) {
++        return false;
++    }
++    char magic[16];
++    long long head[3];
++    long long pos = 0;
++    if (!cache_pread(fd, magic, 16, pos) || memcmp(magic, SDPA_CACHE_MAGIC, 16) != 0) {
++        close(fd);
++        return false;
++    }
++    pos += 16;
++    if (!cache_pread(fd, head, 24, pos) || head[0] != m || head[1] != SDP_nBlock || head[2] != LP_nBlock) {
++        close(fd);
++        return false;
++    }
++    pos += 24;
++    {
++        std::vector<long long> bs(SDP_nBlock > 0 ? SDP_nBlock : 1);
++        if (SDP_nBlock > 0 && !cache_pread(fd, bs.data(), 8 * (size_t)SDP_nBlock, pos)) {
++            close(fd);
++            return false;
++        }
++        for (int l = 0; l < SDP_nBlock; ++l) {
++            if (bs[l] != SDP_blockStruct[l]) {
++                close(fd);
++                return false;
++            }
++        }
++        pos += 8LL * SDP_nBlock;
++    }
++    inputData.initialize_AMat(m);
++    struct Task {
++        SparseMatrix *M;
++        CacheBlock cb;
++        int n;
++    };
++    std::vector<Task> tasks;
++    for (int s = 0; s <= m; ++s) {
++        SparseLinearSpace &sp = (s == 0) ? inputData.C : inputData.A[s - 1];
++        long long cnt[2];
++        if (!cache_pread(fd, cnt, 16, pos) || cnt[0] < 0 || cnt[0] > SDP_nBlock || cnt[1] < 0 || cnt[1] > LP_nBlock) {
++            close(fd);
++            return false;
++        }
++        pos += 16;
++        sp.SDP_sp_nBlock = (int)cnt[0], sp.LP_sp_nBlock = (int)cnt[1];
++        sp.SOCP_sp_nBlock = 0;
++        if (sp.SDP_sp_nBlock > 0) {
++            std::vector<long long> idx(sp.SDP_sp_nBlock);
++            std::vector<CacheBlock> cbs(sp.SDP_sp_nBlock);
++            if (!cache_pread(fd, idx.data(), 8 * idx.size(), pos) || !cache_pread(fd, cbs.data(), 32 * cbs.size(), pos + 8LL * (long long)idx.size())) {
++                close(fd);
++                return false;
++            }
++            pos += 40LL * sp.SDP_sp_nBlock;
++            sp.SDP_sp_index = new int[sp.SDP_sp_nBlock];
++            sp.SDP_sp_block = new SparseMatrix[sp.SDP_sp_nBlock];
++            for (int l = 0; l < sp.SDP_sp_nBlock; ++l) {
++                if (idx[l] < 0 || idx[l] >= SDP_nBlock) {
++                    close(fd);
++                    return false;
++                }
++                sp.SDP_sp_index[l] = (int)idx[l];
++                Task t;
++                t.M = &sp.SDP_sp_block[l], t.cb = cbs[l], t.n = SDP_blockStruct[idx[l]];
++                tasks.push_back(t);
++            }
++        }
++        if (sp.LP_sp_nBlock > 0) {
++            std::vector<long long> idx(sp.LP_sp_nBlock);
++            sp.LP_sp_index = new int[sp.LP_sp_nBlock];
++            sp.LP_sp_block = new dd_real[sp.LP_sp_nBlock];
++            if (!cache_pread(fd, idx.data(), 8 * idx.size(), pos) || !cache_pread(fd, sp.LP_sp_block, 16 * idx.size(), pos + 8LL * (long long)idx.size())) {
++                close(fd);
++                return false;
++            }
++            pos += 24LL * sp.LP_sp_nBlock;
++            for (int l = 0; l < sp.LP_sp_nBlock; ++l) {
++                sp.LP_sp_index[l] = (int)idx[l];
++            }
++        }
++    }
++    // the blocks, in threads: each array is allocated (and so first touched) by the thread that fills it
++    int failed = 0;
++    const long long nt = (long long)tasks.size();
++#ifdef _OPENMP
++#pragma omp parallel for schedule(dynamic, 16)
++#endif
++    for (long long q = 0; q < nt; ++q) {
++        const Task &t = tasks[q];
++        SparseMatrix &M = *t.M;
++        bool ok = true;
++        if (t.cb.type == 1) {
++            M.initialize(t.n, t.n, SparseMatrix::DENSE, t.n * t.n);
++            ok = cache_pread(fd, M.de_ele, 16 * (size_t)t.n * (size_t)t.n, t.cb.offset);
++            M.NonZeroEffect = (int)t.cb.effect;
++        } else {
++            M.initialize(t.n, t.n, SparseMatrix::SPARSE, (int)t.cb.count);
++            std::vector<int> rc(2 * (size_t)t.cb.count + 2);
++            ok = t.cb.count == 0 || (cache_pread(fd, rc.data(), 8 * (size_t)t.cb.count, t.cb.offset) &&
++                                     cache_pread(fd, M.sp_ele, 16 * (size_t)t.cb.count, t.cb.offset + 8LL * t.cb.count));
++            for (long long e = 0; e < t.cb.count; ++e) {
++                M.row_index[e] = rc[2 * e], M.column_index[e] = rc[2 * e + 1];
++            }
++            M.NonZeroCount = (int)t.cb.count;
++            M.NonZeroEffect = (int)t.cb.effect;
++        }
++        if (!ok) {
++#ifdef _OPENMP
++#pragma omp atomic write
++#endif
++            failed = 1;
++        }
++    }
++    close(fd);
++    return failed == 0;
++}
++
+ } // namespace sdpa
+diff --git a/sdpa_io.h b/sdpa_io.h
+index d7028b5..0567191 100644
+--- a/sdpa_io.h
++++ b/sdpa_io.h
+@@ -55,6 +55,11 @@ class IO {
+     static void printHeader(FILE *fpout, FILE *Display);
+ 
+     static void printOneIteration(int pIteration, AverageComplementarity &mu, RatioInitResCurrentRes &theta, SolveInfo &solveInfo, StepLength &alpha, DirectionParameter &beta, FILE *fpout, FILE *Display);
++    // su3 (2026-11-29): a binary cache of C and A as they are after reading and changeToDense (SDPA_DATA_CACHE=FILE).
++    // The text file then gives only its head (m, the blocks, the objective); see sdpa_io.cpp.
++    static bool loadDataCache(const char *path, InputData &inputData, int m, int SDP_nBlock, int *SDP_blockStruct, int LP_nBlock);
++    static bool dumpDataCache(const char *path, InputData &inputData, int m, int SDP_nBlock, int *SDP_blockStruct, int LP_nBlock);
++    static bool dataCacheLoaded;
+     static void printLastInfo(int pIteration, AverageComplementarity &mu, RatioInitResCurrentRes &theta, SolveInfo &solveInfo, StepLength &alpha, DirectionParameter &beta, Residuals &currentRes, Phase &phase, Solutions &currentPt, double cputime, InputData &inputData, WorkVariables &work, ComputeTime &com, Parameter &param, FILE *fpout, FILE *Display, bool printTime = true);
+ 
+     static void printLastInfo(int pIteration, AverageComplementarity &mu, RatioInitResCurrentRes &theta, SolveInfo &solveInfo, StepLength &alpha, DirectionParameter &beta, Residuals &currentRes, Phase &phase, Solutions &currentPt, double cputime, int nBlok, int *blockStruct, int *blockType, int *blockNumber, InputData &inputData, WorkVariables &work, ComputeTime &com, Parameter &param, FILE *fpout, FILE *Display, bool printTime = true);
+diff --git a/sdpa_jordan.cpp b/sdpa_jordan.cpp
+index a190349..29631e7 100644
+--- a/sdpa_jordan.cpp
++++ b/sdpa_jordan.cpp
+@@ -21,6 +21,8 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307 USA
+ 
+ #include <sdpa_jordan.h>
+ #include <sdpa_dataset.h>
++#include <vector>
++#include "sdpa_blockpar.h"
+ 
+ namespace sdpa {
+ 
+@@ -57,19 +59,37 @@ dd_real Jal::getMinEigen(DenseLinearSpace &lMat, DenseLinearSpace &xMat, WorkVar
+     dd_real value;
+ 
+     // for SDP
+-    for (int l = 0; l < xMat.SDP_nBlock; ++l) {
+-        if (xMat.SDP_block[l].nRow > 20) { // use Lanczos method
+-            value = Lal::getMinEigen(lMat.SDP_block[l], xMat.SDP_block[l], work.DLS1.SDP_block[l], work.SDP_BV1.ele[l], work.SDP_BV2.ele[l], work.SDP_BV3.ele[l], work.SDP_BV4.ele[l], work.SDP_BV5.ele[l], work.SDP_BV6.ele[l], work.SDP_BV7.ele[l], work.SDP_BV8.ele[l], work.SDP_BV9.ele[l], work.SDP2_BV1.ele[l]);
+-        } else { // use QR method
+-            Lal::let(work.DLS2.SDP_block[l], '=', xMat.SDP_block[l], 'T', lMat.SDP_block[l]);
+-            Lal::let(work.DLS1.SDP_block[l], '=', lMat.SDP_block[l], '*', work.DLS2.SDP_block[l]);
+-            Lal::getMinEigenValue(work.DLS1.SDP_block[l], work.SDP_BV1.ele[l], work.SDP2_BV1.ele[l]);
+-            value = work.SDP_BV1.ele[l].ele[0];
++    // su3 (2026-11-29): the blocks' values first (in parallel when sdpa_blockpar says so), then their minimum
++    {
++        const int nB_ = xMat.SDP_nBlock;
++        std::vector<dd_real> val_(nB_ > 0 ? nB_ : 1);
++        auto one_ = [&](int l) {
++            if (xMat.SDP_block[l].nRow > 20) { // use Lanczos method
++                val_[l] = Lal::getMinEigen(lMat.SDP_block[l], xMat.SDP_block[l], work.DLS1.SDP_block[l], work.SDP_BV1.ele[l], work.SDP_BV2.ele[l], work.SDP_BV3.ele[l], work.SDP_BV4.ele[l], work.SDP_BV5.ele[l], work.SDP_BV6.ele[l], work.SDP_BV7.ele[l], work.SDP_BV8.ele[l], work.SDP_BV9.ele[l], work.SDP2_BV1.ele[l]);
++            } else { // use QR method
++                Lal::let(work.DLS2.SDP_block[l], '=', xMat.SDP_block[l], 'T', lMat.SDP_block[l]);
++                Lal::let(work.DLS1.SDP_block[l], '=', lMat.SDP_block[l], '*', work.DLS2.SDP_block[l]);
++                Lal::getMinEigenValue(work.DLS1.SDP_block[l], work.SDP_BV1.ele[l], work.SDP2_BV1.ele[l]);
++                val_[l] = work.SDP_BV1.ele[l].ele[0];
++            }
++        };
++        const int bp_team_ = sdpa_blockpar_team(xMat, BP_EIG);
++        if (bp_team_ > 1) {
++#pragma omp parallel for schedule(dynamic, 1) num_threads(bp_team_)
++            for (int l = 0; l < nB_; ++l) {
++                one_(l);
++            }
++        } else {
++            for (int l = 0; l < nB_; ++l) {
++                one_(l);
++            }
+         }
+-        if (value < min) {
+-            min = value;
++        for (int l = 0; l < nB_; ++l) {
++            if (val_[l] < min) {
++                min = val_[l];
++            }
+         }
+-    } // end of 'for (int l)'
++    }
+ 
+     // for SOCP
+     for (int l = 0; l < xMat.SOCP_nBlock; ++l) {
+@@ -95,14 +115,27 @@ dd_real Jal::getMinEigen(DenseLinearSpace &xMat, WorkVariables &work) {
+     work.DLS1.copyFrom(xMat);
+ 
+     // for SDP
+-    for (int l = 0; l < xMat.SDP_nBlock; ++l) {
+-        Lal::getMinEigenValue(work.DLS1.SDP_block[l], work.SDP_BV1.ele[l], work.SDP2_BV1.ele[l]);
+-        value = work.SDP_BV1.ele[l].ele[0];
+-
+-        if (value < min) {
+-            min = value;
++    {
++        const int nB_ = xMat.SDP_nBlock;
++        auto one_ = [&](int l) { Lal::getMinEigenValue(work.DLS1.SDP_block[l], work.SDP_BV1.ele[l], work.SDP2_BV1.ele[l]); };
++        const int bp_team_ = sdpa_blockpar_team(xMat, BP_EIG);
++        if (bp_team_ > 1) {
++#pragma omp parallel for schedule(dynamic, 1) num_threads(bp_team_)
++            for (int l = 0; l < nB_; ++l) {
++                one_(l);
++            }
++        } else {
++            for (int l = 0; l < nB_; ++l) {
++                one_(l);
++            }
+         }
+-    } // end of 'for (int l)'
++        for (int l = 0; l < nB_; ++l) {
++            value = work.SDP_BV1.ele[l].ele[0];
++            if (value < min) {
++                min = value;
++            }
++        }
++    }
+ 
+     // for SOCP
+     for (int l = 0; l < xMat.SOCP_nBlock; ++l) {
+@@ -125,11 +158,35 @@ bool Jal::getInvChol(DenseLinearSpace &invCholMat, DenseLinearSpace &aMat, Dense
+     if (workMat.SDP_nBlock != aMat.SDP_nBlock || invCholMat.SDP_nBlock != aMat.SDP_nBlock) {
+         rError("getInvChol:: different memory size");
+     }
+-    for (int l = 0; l < aMat.SDP_nBlock; ++l) {
+-        if (Lal::getCholesky(workMat.SDP_block[l], aMat.SDP_block[l]) == false) {
++    const int bp_team_ = sdpa_blockpar_team(aMat, BP_N3);
++    if (bp_team_ > 1) {
++        // su3 (2026-11-29): one block a task; a failed factorisation is reported after the loop (the caller discards
++        // the matrices then, as before)
++        int failed_ = 0;
++        // the first block by itself: Lal::getCholesky reads a once-per-process configuration on its first call
++        if (Lal::getCholesky(workMat.SDP_block[0], aMat.SDP_block[0]) == false) {
+             return false;
+         }
+-        Lal::getInvLowTriangularMatrix(invCholMat.SDP_block[l], workMat.SDP_block[l]);
++        Lal::getInvLowTriangularMatrix(invCholMat.SDP_block[0], workMat.SDP_block[0]);
++#pragma omp parallel for schedule(dynamic, 1) num_threads(bp_team_)
++        for (int l = 1; l < aMat.SDP_nBlock; ++l) {
++            if (Lal::getCholesky(workMat.SDP_block[l], aMat.SDP_block[l]) == false) {
++#pragma omp atomic write
++                failed_ = 1;
++            } else {
++                Lal::getInvLowTriangularMatrix(invCholMat.SDP_block[l], workMat.SDP_block[l]);
++            }
++        }
++        if (failed_) {
++            return false;
++        }
++    } else {
++        for (int l = 0; l < aMat.SDP_nBlock; ++l) {
++            if (Lal::getCholesky(workMat.SDP_block[l], aMat.SDP_block[l]) == false) {
++                return false;
++            }
++            Lal::getInvLowTriangularMatrix(invCholMat.SDP_block[l], workMat.SDP_block[l]);
++        }
+     }
+ 
+     // for SOCP
+@@ -156,18 +213,31 @@ bool Jal::getInvCholAndInv(DenseLinearSpace &invCholMat, DenseLinearSpace &inver
+         return FAILURE;
+     }
+ 
+-    for (int l = 0; l < aMat.SDP_nBlock; ++l) {
+-        inverseMat.SDP_block[l].copyFrom(invCholMat.SDP_block[l]);
+-        /* MODIFIED from upstream (GPLv2 2a notice), 2026-08-04: Rtrmm -> Rtrmm_omp. Forming
+-           Z^-1 = L**T * L here is the other half of the Cholesky-inverse phase and was
+-           entirely serial. Rtrmm_omp splits it over the columns of inverseMat, which leaves
+-           each output element's arithmetic and its order untouched, so the result is
+-           bit-identical to Rtrmm; it falls back to Rtrmm below its work gate and for any case
+-           but Left/Lower/Transpose. Deliberately NOT done by threading Rtrmm itself, which
+-           would also thread Rlarfb's Right-side calls. Note the loop over blocks stays
+-           serial -- the threading is inside one block, so omp_in_parallel() is false on
+-           entry as the gate requires. See git log. */
+-        Rtrmm_omp("Left", "Lower", "Transpose", "NonUnitDiag", invCholMat.SDP_block[l].nRow, invCholMat.SDP_block[l].nCol, MONE, invCholMat.SDP_block[l].de_ele, invCholMat.SDP_block[l].nRow, inverseMat.SDP_block[l].de_ele, inverseMat.SDP_block[l].nRow);
++    {
++        auto one_ = [&](int l) {
++            inverseMat.SDP_block[l].copyFrom(invCholMat.SDP_block[l]);
++            /* MODIFIED from upstream (GPLv2 2a notice), 2026-08-04: Rtrmm -> Rtrmm_omp. Forming
++               Z^-1 = L**T * L here is the other half of the Cholesky-inverse phase and was
++               entirely serial. Rtrmm_omp splits it over the columns of inverseMat, which leaves
++               each output element's arithmetic and its order untouched, so the result is
++               bit-identical to Rtrmm; it falls back to Rtrmm below its work gate and for any case
++               but Left/Lower/Transpose. Deliberately NOT done by threading Rtrmm itself, which
++               would also thread Rlarfb's Right-side calls. Note the loop over blocks stays
++               serial -- the threading is inside one block, so omp_in_parallel() is false on
++               entry as the gate requires. See git log. */
++            Rtrmm_omp("Left", "Lower", "Transpose", "NonUnitDiag", invCholMat.SDP_block[l].nRow, invCholMat.SDP_block[l].nCol, MONE, invCholMat.SDP_block[l].de_ele, invCholMat.SDP_block[l].nRow, inverseMat.SDP_block[l].de_ele, inverseMat.SDP_block[l].nRow);
++        };
++        const int bp_team_ = sdpa_blockpar_team(aMat, BP_N3);
++        if (bp_team_ > 1) {
++#pragma omp parallel for schedule(dynamic, 1) num_threads(bp_team_)
++            for (int l = 0; l < aMat.SDP_nBlock; ++l) {
++                one_(l);
++            }
++        } else {
++            for (int l = 0; l < aMat.SDP_nBlock; ++l) {
++                one_(l);
++            }
++        }
+     }
+     for (int l = 0; l < aMat.SOCP_nBlock; ++l) {
+         rError("rNewton:: we don't make this ruoutin");
+@@ -185,11 +255,26 @@ bool Jal::multiply(DenseLinearSpace &retMat, DenseLinearSpace &aMat, DenseLinear
+     if (retMat.SDP_nBlock != aMat.SDP_nBlock || retMat.SDP_nBlock != bMat.SDP_nBlock) {
+         rError("multiply:: different nBlock size");
+     }
+-    for (int l = 0; l < retMat.SDP_nBlock; ++l) {
+-        bool judge = Lal::multiply(retMat.SDP_block[l], aMat.SDP_block[l], bMat.SDP_block[l], scalar);
+-        if (judge == FAILURE) {
++    const int bp_team_ = sdpa_blockpar_team(retMat, BP_N3);
++    if (bp_team_ > 1) {
++        int failed_ = 0;
++#pragma omp parallel for schedule(dynamic, 1) num_threads(bp_team_)
++        for (int l = 0; l < retMat.SDP_nBlock; ++l) {
++            if (Lal::multiply(retMat.SDP_block[l], aMat.SDP_block[l], bMat.SDP_block[l], scalar) == FAILURE) {
++#pragma omp atomic write
++                failed_ = 1;
++            }
++        }
++        if (failed_) {
+             total_judge = FAILURE;
+         }
++    } else {
++        for (int l = 0; l < retMat.SDP_nBlock; ++l) {
++            bool judge = Lal::multiply(retMat.SDP_block[l], aMat.SDP_block[l], bMat.SDP_block[l], scalar);
++            if (judge == FAILURE) {
++                total_judge = FAILURE;
++            }
++        }
+     }
+ 
+     // for SOCP
+diff --git a/sdpa_linear.cpp b/sdpa_linear.cpp
+index 278b354..7903327 100644
+--- a/sdpa_linear.cpp
++++ b/sdpa_linear.cpp
+@@ -49,6 +49,9 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307 USA
+    precisely so that re-calibrating needs no rebuild. */
+ 
+ #include <sdpa_linear.h>
++#include <vector>
++#include "sdpa_blockpar.h"
++#include "sdpa_ddkern.h"
+ #include <sdpa_dataset.h>
+ 
+ #include <cstdlib>
+@@ -838,7 +841,13 @@ bool Lal::getInnerProduct(dd_real &ret, SparseMatrix &aMat, DenseMatrix &bMat) {
+         break;
+     case SparseMatrix::DENSE:
+         length = aMat.nRow * aMat.nCol;
+-        ret = Rdot(length, aMat.de_ele, 1, bMat.de_ele, 1);
++        // su3 (2026-11-29): the vector kernel when the CPU has it (another order of the same sum); 2026-12-02: only
++        // with SDPA_DDK_DOT=1 (sdpa_ddkern.h)
++        if (ddk::dot_enabled()) {
++            ret = ddk::dot((size_t)length, aMat.de_ele, bMat.de_ele);
++        } else {
++            ret = Rdot(length, aMat.de_ele, 1, bMat.de_ele, 1);
++        }
+         break;
+     }
+     return _SUCCESS;
+@@ -856,7 +865,12 @@ bool Lal::getCholesky(DenseMatrix &retMat, DenseMatrix &aMat) {
+         length = retMat.nRow * retMat.nCol;
+         Rcopy(length, aMat.de_ele, 1, retMat.de_ele, 1);
+ #if 1
+-        Rpotrf("Lower", retMat.nRow, retMat.de_ele, retMat.nRow, info);
++        // su3 (2026-12-02): the same factorisation with its panel kernels in vector registers (bit for bit)
++        if (ddk::potrf_enabled()) {
++            ddk::potrf_lower(retMat.nRow, retMat.de_ele, retMat.nRow, info);
++        } else {
++            Rpotrf("Lower", retMat.nRow, retMat.de_ele, retMat.nRow, info);
++        }
+ #else
+         info = choleskyFactorWithAdjust(retMat);
+ #endif
+@@ -1430,7 +1444,12 @@ bool Lal::choleskyFactorWithAdjust(DenseMatrix &aMat) {
+ #if 1
+     // aMat.display();
+     TimeStart(START1);
+-    Rpotrf("Lower", aMat.nRow, aMat.de_ele, aMat.nRow, info);
++    // su3 (2026-12-02): the same factorisation with its panel kernels in vector registers (bit for bit)
++    if (ddk::potrf_enabled()) {
++        ddk::potrf_lower(aMat.nRow, aMat.de_ele, aMat.nRow, info, true); // the Schur complement
++    } else {
++        Rpotrf("Lower", aMat.nRow, aMat.de_ele, aMat.nRow, info);
++    }
+     TimeEnd(END1);
+     // rMessage("Schur colesky  ::"  << TimeCal(START1,END1));
+     // aMat.display();
+@@ -2459,13 +2478,34 @@ bool Lal::getInnerProduct(dd_real &ret, DenseLinearSpace &aMat, DenseLinearSpace
+     if (aMat.SDP_nBlock != bMat.SDP_nBlock) {
+         rError("getInnerProduct:: different memory size");
+     }
+-    for (int l = 0; l < aMat.SDP_nBlock; ++l) {
+-        bool judge = Lal::getInnerProduct(tmp_ret, aMat.SDP_block[l], bMat.SDP_block[l]);
+-        ret += tmp_ret;
+-        if (judge == FAILURE) {
++    const int bp_team_ = sdpa_blockpar_team(aMat, BP_N2);
++    if (bp_team_ > 1) {
++        // su3 (2026-11-29): the blocks' inner products in parallel, added in the order of the blocks as below
++        std::vector<dd_real> part_(aMat.SDP_nBlock);
++        int failed_ = 0;
++#pragma omp parallel for schedule(dynamic, 1) num_threads(bp_team_)
++        for (int l = 0; l < aMat.SDP_nBlock; ++l) {
++            if (Lal::getInnerProduct(part_[l], aMat.SDP_block[l], bMat.SDP_block[l]) == FAILURE) {
++#pragma omp atomic write
++                failed_ = 1;
++            }
++        }
++        for (int l = 0; l < aMat.SDP_nBlock; ++l) {
++            ret += part_[l];
++        }
++        if (failed_) {
+             rMessage(" something failed");
+             total_judge = FAILURE;
+         }
++    } else {
++        for (int l = 0; l < aMat.SDP_nBlock; ++l) {
++            bool judge = Lal::getInnerProduct(tmp_ret, aMat.SDP_block[l], bMat.SDP_block[l]);
++            ret += tmp_ret;
++            if (judge == FAILURE) {
++                rMessage(" something failed");
++                total_judge = FAILURE;
++            }
++        }
+     }
+ 
+     // for SOCP
+@@ -2698,11 +2738,26 @@ bool Lal::plus(DenseLinearSpace &retMat, DenseLinearSpace &aMat, SparseLinearSpa
+ bool Lal::getSymmetrize(DenseLinearSpace &aMat) {
+     bool total_judge = _SUCCESS;
+     // for SDP
+-    for (int l = 0; l < aMat.SDP_nBlock; ++l) {
+-        bool judge = Lal::getSymmetrize(aMat.SDP_block[l]);
+-        if (judge == FAILURE) {
++    const int bp_team_ = sdpa_blockpar_team(aMat, BP_N2);
++    if (bp_team_ > 1) {
++        int failed_ = 0;
++#pragma omp parallel for schedule(dynamic, 1) num_threads(bp_team_)
++        for (int l = 0; l < aMat.SDP_nBlock; ++l) {
++            if (Lal::getSymmetrize(aMat.SDP_block[l]) == FAILURE) {
++#pragma omp atomic write
++                failed_ = 1;
++            }
++        }
++        if (failed_) {
+             total_judge = FAILURE;
+         }
++    } else {
++        for (int l = 0; l < aMat.SDP_nBlock; ++l) {
++            bool judge = Lal::getSymmetrize(aMat.SDP_block[l]);
++            if (judge == FAILURE) {
++                total_judge = FAILURE;
++            }
++        }
+     }
+     return total_judge;
+ }
+@@ -2713,11 +2768,26 @@ bool Lal::getTranspose(DenseLinearSpace &retMat, DenseLinearSpace &aMat) {
+         rError("getTranspose:: different memory size");
+     }
+     bool total_judge = _SUCCESS;
+-    for (int l = 0; l < aMat.SDP_nBlock; ++l) {
+-        bool judge = Lal::getTranspose(retMat.SDP_block[l], aMat.SDP_block[l]);
+-        if (judge == FAILURE) {
++    const int bp_team_ = sdpa_blockpar_team(aMat, BP_N2);
++    if (bp_team_ > 1) {
++        int failed_ = 0;
++#pragma omp parallel for schedule(dynamic, 1) num_threads(bp_team_)
++        for (int l = 0; l < aMat.SDP_nBlock; ++l) {
++            if (Lal::getTranspose(retMat.SDP_block[l], aMat.SDP_block[l]) == FAILURE) {
++#pragma omp atomic write
++                failed_ = 1;
++            }
++        }
++        if (failed_) {
+             total_judge = FAILURE;
+         }
++    } else {
++        for (int l = 0; l < aMat.SDP_nBlock; ++l) {
++            bool judge = Lal::getTranspose(retMat.SDP_block[l], aMat.SDP_block[l]);
++            if (judge == FAILURE) {
++                total_judge = FAILURE;
++            }
++        }
+     }
+     return total_judge;
+ }
+diff --git a/sdpa_main.cpp b/sdpa_main.cpp
+index 58be4ba..af96750 100644
+--- a/sdpa_main.cpp
++++ b/sdpa_main.cpp
+@@ -30,6 +30,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307 USA
+ static double KAPPA = 1.2;
+ 
+ #include <sdpa_io.h>
++#include <vector>
+ 
+ #if UseMETIS
+ #ifdef __cplusplus
+@@ -189,6 +190,105 @@ static void reportSolveFailure(FILE *fpOut, const char *outFile, const char *rea
+     }
+ }
+ 
++// su3 (2026-11-29): SDPA_SOL_DUMP=FILE: the solution in full double-double, binary (the result file prints 13 digits of
++// each value's leading double), for checks outside the solver (elim/ddverify.c). Layout: "SDPADD-SOL-1\n\0\0\0";
++// int64 m, SDP_nBlock, LP_nBlock; int64 SDP_blockStruct[SDP_nBlock]; then, under the names of the result file: xVec
++// (m values), xMat (each SDP block n x n column-major, then the LP entries), yMat (the same). Written to FILE.tmp and
++// renamed.
++static bool su3_dump_solution(const char *path, Solutions &pt, int m, int SDP_nBlock, int *SDP_blockStruct, int LP_nBlock) {
++    std::string tmp = std::string(path) + ".tmp";
++    FILE *f = fopen(tmp.c_str(), "wb");
++    if (f == NULL) {
++        return false;
++    }
++    bool ok = true;
++    const char magic[16] = {'S', 'D', 'P', 'A', 'D', 'D', '-', 'S', 'O', 'L', '-', '1', '\n', 0, 0, 0};
++    long long head[3] = {m, SDP_nBlock, LP_nBlock};
++    ok = ok && fwrite(magic, 1, 16, f) == 16 && fwrite(head, 8, 3, f) == 3;
++    for (int l = 0; ok && l < SDP_nBlock; l++) {
++        long long n = SDP_blockStruct[l];
++        ok = fwrite(&n, 8, 1, f) == 1;
++    }
++#if REVERSE_PRIMAL_DUAL
++    DenseLinearSpace *mats[2] = {&pt.zMat, &pt.xMat};
++    const double vsign = -1.0;
++#else
++    DenseLinearSpace *mats[2] = {&pt.xMat, &pt.zMat};
++    const double vsign = 1.0;
++#endif
++    for (int k = 0; ok && k < m; k++) {
++        dd_real v = pt.yVec.ele[k] * vsign;
++        ok = fwrite(&v, sizeof(dd_real), 1, f) == 1;
++    }
++    for (int w = 0; ok && w < 2; w++) {
++        DenseLinearSpace &M = *mats[w];
++        if (M.SDP_nBlock != SDP_nBlock || M.LP_nBlock != LP_nBlock) {
++            ok = false;
++            break;
++        }
++        for (int l = 0; ok && l < SDP_nBlock; l++) {
++            const size_t n = (size_t)M.SDP_block[l].nRow;
++            ok = M.SDP_block[l].type == DenseMatrix::DENSE && fwrite(M.SDP_block[l].de_ele, sizeof(dd_real), n * n, f) == n * n;
++        }
++        if (ok && LP_nBlock > 0) {
++            ok = fwrite(M.LP_block, sizeof(dd_real), (size_t)LP_nBlock, f) == (size_t)LP_nBlock;
++        }
++    }
++    ok = (fclose(f) == 0) && ok;
++    if (ok) {
++        ok = rename(tmp.c_str(), path) == 0;
++    } else {
++        remove(tmp.c_str());
++    }
++    return ok;
++}
++
++// su3 (2026-11-29): the reverse of su3_dump_solution: SDPA_INIT_SOL=FILE starts the solve from a dumped point (x, X, Y
++// in full double-double) in place of x = 0, X = Y = lambdaStar I, through the solver's own initial-point path. Use: every
++// direction of a scan has the same feasible set, and down to mu ~ 1e-3 the iterates do not depend on the objective (SU(3)
++// L12: x2 max and x2 min agree for 64 of ~90 iterations), so one run's checkpoint (SDPA_CKPT) starts all the others.
++static bool su3_load_solution(const char *path, Solutions &pt, int m, int SDP_nBlock, int *SDP_blockStruct, int LP_nBlock) {
++    FILE *f = fopen(path, "rb");
++    if (f == NULL) {
++        return false;
++    }
++    bool ok = true;
++    char magic[16];
++    long long head[3];
++    const char want[16] = {'S', 'D', 'P', 'A', 'D', 'D', '-', 'S', 'O', 'L', '-', '1', '\n', 0, 0, 0};
++    ok = fread(magic, 1, 16, f) == 16 && memcmp(magic, want, 16) == 0 && fread(head, 8, 3, f) == 3;
++    ok = ok && head[0] == m && head[1] == SDP_nBlock && head[2] == LP_nBlock;
++    for (int l = 0; ok && l < SDP_nBlock; l++) {
++        long long n = 0;
++        ok = fread(&n, 8, 1, f) == 1 && n == SDP_blockStruct[l];
++    }
++#if REVERSE_PRIMAL_DUAL
++    DenseLinearSpace *mats[2] = {&pt.zMat, &pt.xMat};
++    const double vsign = -1.0;
++#else
++    DenseLinearSpace *mats[2] = {&pt.xMat, &pt.zMat};
++    const double vsign = 1.0;
++#endif
++    for (int k = 0; ok && k < m; k++) {
++        dd_real v;
++        ok = fread(&v, sizeof(dd_real), 1, f) == 1;
++        pt.yVec.ele[k] = v * vsign;
++    }
++    for (int w = 0; ok && w < 2; w++) {
++        DenseLinearSpace &M = *mats[w];
++        ok = M.SDP_nBlock == SDP_nBlock && M.LP_nBlock == LP_nBlock;
++        for (int l = 0; ok && l < SDP_nBlock; l++) {
++            const size_t n = (size_t)M.SDP_block[l].nRow;
++            ok = M.SDP_block[l].type == DenseMatrix::DENSE && fread(M.SDP_block[l].de_ele, sizeof(dd_real), n * n, f) == n * n;
++        }
++        if (ok && LP_nBlock > 0) {
++            ok = fread(M.LP_block, sizeof(dd_real), (size_t)LP_nBlock, f) == (size_t)LP_nBlock;
++        }
++    }
++    fclose(f);
++    return ok;
++}
++
+ int pinpal(char *dataFile, char *initFile, char *outFile, char *paraFile, bool isInitFile, bool isInitSparse, bool isDataSparse, bool isParameter, Parameter::parameterType parameterType, FILE *Display) {
+ 
+     TimeStart(TOTAL_TIME_START1);
+@@ -350,6 +450,15 @@ int pinpal(char *dataFile, char *initFile, char *outFile, char *paraFile, bool i
+     TimeEnd(FILE_CHANGE_END1);
+     com.FileChange += TimeCal(FILE_CHANGE_START1, FILE_CHANGE_END1);
+ #endif
++    // su3 (2026-11-29): SDPA_DATA_CACHE names a file that does not exist yet: the data as they are now are written to it
++    {
++        const char *cache_ = getenv("SDPA_DATA_CACHE");
++        if (cache_ != NULL && cache_[0] != 0 && !IO::dataCacheLoaded) {
++            if (!IO::dumpDataCache(cache_, inputData, m, SDP_nBlock, SDP_blockStruct, LP_nBlock)) {
++                rMessage("the data cache " << cache_ << " could not be written");
++            }
++        }
++    }
+ 
+     // rMessage("C = ");
+     // inputData.C.display(Display);
+@@ -383,13 +492,25 @@ int pinpal(char *dataFile, char *initFile, char *outFile, char *paraFile, bool i
+     currentPt.initialize(m, SDP_nBlock, SDP_blockStruct, SOCP_nBlock, SOCP_blockStruct, LP_nBlock, param.lambdaStar, com);
+     work.initialize(m, SDP_nBlock, SDP_blockStruct, SOCP_nBlock, SOCP_blockStruct, LP_nBlock);
+ 
++    // su3 (2026-11-29): SDPA_INIT_SOL=FILE: the initial point from a dump (see su3_load_solution)
++    const char *su3_init_ = getenv("SDPA_INIT_SOL");
++    const bool su3_init = (su3_init_ != NULL && su3_init_[0] != '\0');
++    if (su3_init) {
++        if (!su3_load_solution(su3_init_, currentPt, m, SDP_nBlock, SDP_blockStruct, LP_nBlock)) {
++            rError("SDPA_INIT_SOL: cannot read " << su3_init_ << " as a solution dump of this problem");
++        }
++        fprintf(stderr, "SDPA_INIT_SOL: initial point read from %s\n", su3_init_);
++        isInitFile = true;
++    }
+     if (isInitFile) {
+-        FILE *fpInit = NULL;
+-        if ((fpInit = fopen(initFile, "r")) == NULL) {
+-            rError("Cannot open init file " << initFile);
++        if (!su3_init) {
++            FILE *fpInit = NULL;
++            if ((fpInit = fopen(initFile, "r")) == NULL) {
++                rError("Cannot open init file " << initFile);
++            }
++            IO::read(fpInit, currentPt.xMat, currentPt.yVec, currentPt.zMat, nBlock, blockStruct, blockType, blockNumber, isInitSparse);
++            fclose(fpInit);
+         }
+-        IO::read(fpInit, currentPt.xMat, currentPt.yVec, currentPt.zMat, nBlock, blockStruct, blockType, blockNumber, isInitSparse);
+-        fclose(fpInit);
+         // This return value used to be discarded.  computeInverse() Cholesky-
+         // factorises the supplied X and Z; if either is not positive definite
+         // there is no invCholeskyX / invCholeskyZ, and every later step runs on
+@@ -468,6 +589,28 @@ int pinpal(char *dataFile, char *initFile, char *outFile, char *paraFile, bool i
+     Phase phase(initRes, solveInfo, param, currentPt.nDim);
+ 
+     int pIteration = 0;
++    // su3 (2026-11-29): SDPA_CKPT=PREFIX: the iterate is dumped (su3_dump_solution) as PREFIX.<k> the first time mu is at
++    // or below the k-th value of SDPA_CKPT_MU (comma separated, decreasing; default 1e-1,1e-2,1e-3,1e-4), with a line on
++    // stderr; a step that passes several values writes the last of them only.
++    const char *su3_ckpt_ = getenv("SDPA_CKPT");
++    std::vector<double> su3_ckpt_mu;
++    size_t su3_ckpt_next = 0;
++    if (su3_ckpt_ != NULL && su3_ckpt_[0] != '\0') {
++        const char *list_ = getenv("SDPA_CKPT_MU");
++        std::string t_ = (list_ != NULL && list_[0] != '\0') ? list_ : "1e-1,1e-2,1e-3,1e-4";
++        size_t a_ = 0;
++        while (a_ < t_.size()) {
++            size_t b_ = t_.find(',', a_);
++            if (b_ == std::string::npos) {
++                b_ = t_.size();
++            }
++            const double v_ = atof(t_.substr(a_, b_ - a_).c_str());
++            if (v_ > 0.0) {
++                su3_ckpt_mu.push_back(v_);
++            }
++            a_ = b_ + 1;
++        }
++    }
+ 
+     // Solve-failure state.  See the EXIT-STATUS POLICY at the top of this file.
+     // A NULL reason means "no failure": every break out of the main loop that
+@@ -608,6 +751,17 @@ int pinpal(char *dataFile, char *initFile, char *outFile, char *paraFile, bool i
+         // print information of ObjVal, residual, gap, complementarity
+         //	solveInfo.check(inputData, currentPt, currentRes, mu, theta, param);
+         pIteration++;
++        if (su3_ckpt_next < su3_ckpt_mu.size() && mu.current <= su3_ckpt_mu[su3_ckpt_next]) {
++            while (su3_ckpt_next + 1 < su3_ckpt_mu.size() && mu.current <= su3_ckpt_mu[su3_ckpt_next + 1]) {
++                su3_ckpt_next++;
++            }
++            char name_[4200];
++            snprintf(name_, sizeof name_, "%s.%d", su3_ckpt_, (int)su3_ckpt_next);
++            const bool ok_ = su3_dump_solution(name_, currentPt, m, SDP_nBlock, SDP_blockStruct, LP_nBlock);
++            fprintf(stderr, "SDPA_CKPT: iteration %d, mu %.3e (<= %.1e), matrix residual %.3e, vector residual %.3e: %s %s\n", pIteration, mu.current.x[0],
++                    su3_ckpt_mu[su3_ckpt_next], currentRes.normDualMat.x[0], currentRes.normPrimalVec.x[0], ok_ ? "written to" : "COULD NOT WRITE", name_);
++            su3_ckpt_next++;
++        }
+     } // end of MAIN_LOOP
+ 
+     TimeEnd(MAIN_LOOP_END1);
+@@ -643,7 +797,24 @@ int pinpal(char *dataFile, char *initFile, char *outFile, char *paraFile, bool i
+         IO::printLastInfo(pIteration, mu, theta, solveInfo, alpha, beta, currentRes, phase, currentPt, com.TotalTime, inputData, work, com, param, fpOut, Display);
+ #endif
+     }
+-    // com.display(fpOut);
++    // su3 (2026-11-29): the solution in full double-double, on request (SDPA_SOL_DUMP=FILE; see su3_dump_solution)
++    if (!suppressSolution) {
++        const char *sd_ = getenv("SDPA_SOL_DUMP");
++        if (sd_ != NULL && sd_[0] != '\0') {
++            if (su3_dump_solution(sd_, currentPt, m, SDP_nBlock, SDP_blockStruct, LP_nBlock)) {
++                fprintf(stderr, "SDPA_SOL_DUMP: solution written to %s\n", sd_);
++            } else {
++                fprintf(stderr, "SDPA_SOL_DUMP: could not write %s\n", sd_);
++            }
++        }
++    }
++    // su3 (2026-11-29): the per-phase times, on request (SDPA_PRINT_TIME=1), to stderr so the result file stays as it was
++    {
++        const char *pt_ = getenv("SDPA_PRINT_TIME");
++        if (pt_ != NULL && pt_[0] == '1') {
++            com.display(stderr);
++        }
++    }
+ 
+     if (SDP_blockStruct) {
+         delete[] SDP_blockStruct;
+diff --git a/sdpa_newton.cpp b/sdpa_newton.cpp
+index 14bbff2..52de35f 100644
+--- a/sdpa_newton.cpp
++++ b/sdpa_newton.cpp
+@@ -21,9 +21,11 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307 USA
+ 
+ /* MODIFIED from upstream (GPLv2 2a notice), 2026-07-31: Schur-complement (bMat) construction threaded. See git log. */
+ /* MODIFIED from upstream (GPLv2 2a notice), 2026-08-05: the dense Schur complement bMat is built in its LOWER TRIANGLE ONLY; the strict upper half was accumulated every iteration and never read. See git log. */
++/* MODIFIED from upstream (GPLv2 2a notice), 2026-11-29: blocks of dense constraint matrices assembled by the double-double vector kernels of sdpa_ddkern; 2026-12-02: the inner products A_j . G of dense A_j several at a time (ddk::dotk, Rdot's values). See git log. */
+ #include <sdpa_newton.h>
+ #include <sdpa_parts.h>
+ #include <vector>
++#include "sdpa_ddkern.h"
+ #ifdef _OPENMP
+ #include <omp.h>
+ #endif
+@@ -1480,17 +1482,465 @@ void Newton::calF3(dd_real &ret, DenseMatrix &F, DenseMatrix &G, DenseMatrix &X,
+     return;
+ }
+ 
++/* su3 (2026-11-29): added. A block whose constraints are all DENSE (SU(3) BFSS L12: every constraint over every block).
++
++   The loop below this function does, for each constraint i: G = X (A_i Z^-1) by two Rgemm, then A_j . G by Rdot over
++   all n^2 entries for every j it owns. The pairs are m^2 / 2 dots of two n^2 arrays that no cache holds, so the loop
++   is bound by memory traffic (m^2 n^2 16 bytes a block and iteration) and gains nothing from more threads. Here:
++     1. a batch of constraints at a time, one G per thread at once: G by ddk::gemm (Rgemm's result, bit for bit),
++        then G + G^T on its upper triangle;
++     2. the pairs (i in the batch, j it owns) in tiles of 32 x 32, each tile swept column by column over the upper
++        triangle of A_j (symmetric: half the products), four G's against one column of A_j at a time. A tile's
++        columns stay in a core's cache, so each A_j is read from memory once per batch of G's, not once per G.
++   Each pair has its own running sum, whose order depends on the block size alone: the matrix does not depend on
++   the number of threads (it differs from the loop below in the last bits: another order of the same sums).
++   Scratch: at most SDPA_OMP_MAX_PRIV_MB (the loop below allows the same), SDPA_DDK_PRIV_MB overrides. */
++/* every constraint of block l dense with the same NonZeroEffect, formula F1 or F2 (for a dense A_i both are
++   G = X (A_i Z^-1), then A_j . G), each constraint index once and in increasing order */
++bool Newton::ddk_block_eligible(InputData &inputData, int l, int n) {
++    const int m = bMat.nRow;
++    const int SDP_nBlock = inputData.SDP_nBlock;
++    const int nC = inputData.SDP_nConstraint[l];
++    const int *cons = inputData.SDP_constraint[l];
++    const int *bidx = inputData.SDP_blockIndex[l];
++    int nz0 = -1, last = -1;
++    for (int k = 0; k < nC; ++k) {
++        const int i = cons[k];
++        if (i < 0 || i >= m || i <= last) {
++            return false;
++        }
++        last = i;
++        const SparseMatrix &Ai = inputData.A[i].SDP_sp_block[bidx[k]];
++        if (Ai.type != SparseMatrix::DENSE || Ai.nRow != n || Ai.nCol != n) {
++            return false;
++        }
++        const FormulaType f = useFormula[i * SDP_nBlock + l];
++        if (f != F1 && f != F2) {
++            return false;
++        }
++        if (nz0 < 0) {
++            nz0 = Ai.NonZeroEffect;
++        } else if (Ai.NonZeroEffect != nz0) {
++            return false; // the owner of a pair is then not simply the larger index
++        }
++    }
++    return true;
++}
++
++/* su3 (2026-11-29): added. The blocks below SDPA_DDK_SMALL (64) rows, all in ONE parallel region.
++
++   compute_bMat_dense_block_ddk opens two parallel regions per batch of a block, which is right for a block of a few
++   hundred rows and wasteful for the hundreds of small ones (SU(3) L11: 324 blocks, most below 40 rows; a fork/join
++   of 128 threads costs more than such a block's arithmetic). Here a task is a band of rows of the Schur complement
++   (8 constraints i): for every small block in turn it makes the band's G_i = X (A_i Z^-1) and the pairs with all
++   j <= i, and adds them to its rows. A row belongs to one task, and the blocks reach an entry in their order: no two
++   threads write an entry and the sums do not depend on the thread count.
++   2026-12-02: also with one thread. It used to step aside then, and the small blocks went through
++   compute_bMat_dense_block_ddk in block order, interleaved with the large ones: another order of the additions to an
++   entry of the Schur complement, so a one-thread run differed from a threaded one (SU(3) L11 after 4 iterations:
++   objValPrimal -114.115985 against -114.116127). The order of the blocks must not depend on the thread count. */
++void Newton::compute_bMat_dense_small_ddk(InputData &inputData, Solutions &currentPt, ComputeTime &com, std::vector<char> &handled) {
++#ifdef _OPENMP
++    if (!ddk::enabled() || omp_in_parallel()) {
++        return;
++    }
++    const int m = bMat.nRow;
++    const int SDP_nBlock = inputData.SDP_nBlock;
++    int nsmall = 64;
++    {
++        const char *e = getenv("SDPA_DDK_SMALL");
++        if (e != NULL) {
++            nsmall = atoi(e);
++        }
++    }
++    std::vector<int> S;
++    int nmax = 0;
++    for (int l = 0; l < SDP_nBlock; ++l) {
++        const int n = currentPt.xMat.SDP_block[l].nRow;
++        if (n >= 2 && n < nsmall && inputData.SDP_nConstraint[l] >= 2 && currentPt.xMat.SDP_block[l].type == DenseMatrix::DENSE &&
++            currentPt.invzMat.SDP_block[l].type == DenseMatrix::DENSE && ddk_block_eligible(inputData, l, n)) {
++            S.push_back(l);
++            if (n > nmax) {
++                nmax = n;
++            }
++        }
++    }
++    if (S.size() < 2) {
++        return;
++    }
++    const int nS = (int)S.size();
++    // kOf[s * m + i]: the position of constraint i in block S[s]'s list, or -1
++    std::vector<int> kOf((size_t)nS * m, -1);
++    for (int s = 0; s < nS; ++s) {
++        const int l = S[s];
++        const int *cons = inputData.SDP_constraint[l];
++        for (int k = 0; k < inputData.SDP_nConstraint[l]; ++k) {
++            kOf[(size_t)s * m + cons[k]] = k;
++        }
++        handled[l] = 1;
++    }
++    const int RB = 8, JB = 32;
++    const int nTask = (m + RB - 1) / RB;
++    const size_t nnmax = (size_t)nmax * nmax;
++    double w_all = 0.0;
++    const double t0 = omp_get_wtime();
++#pragma omp parallel reduction(+ : w_all)
++    {
++        const double ts = omp_get_wtime();
++        dd_real *buf = NULL;
++        if (posix_memalign((void **)&buf, 64, (size_t)(RB + 1) * nnmax * sizeof(dd_real)) != 0) {
++            buf = NULL;
++        }
++        std::vector<ddk::PairAcc> acc((size_t)RB * JB);
++        const dd_real *gp[RB];
++        ddk::PairAcc *ap[RB];
++        int qi[RB], qk[RB];
++#pragma omp for schedule(dynamic, 1)
++        for (int tt = 0; tt < nTask; ++tt) {
++            if (buf == NULL) {
++                continue;
++            }
++            const int t = nTask - 1 - tt; // the bands with the most pairs first
++            const int i0 = t * RB, i1 = (i0 + RB < m) ? i0 + RB : m;
++            for (int s = 0; s < nS; ++s) {
++                const int l = S[s];
++                DenseMatrix &xMat = currentPt.xMat.SDP_block[l];
++                DenseMatrix &invzMat = currentPt.invzMat.SDP_block[l];
++                const int n = xMat.nRow;
++                const size_t nn = (size_t)n * n;
++                const int *cons = inputData.SDP_constraint[l];
++                const int *bidx = inputData.SDP_blockIndex[l];
++                int nq = 0, imax = -1, kmax = -1;
++                for (int i = i0; i < i1; ++i) {
++                    const int k = kOf[(size_t)s * m + i];
++                    if (k >= 0) {
++                        qi[nq] = i, qk[nq] = k, nq++;
++                        imax = i, kmax = k;
++                    }
++                }
++                if (nq == 0) {
++                    continue;
++                }
++                dd_real *w1 = buf, *G = buf + nnmax;
++                for (int q = 0; q < nq; ++q) {
++                    const SparseMatrix &Ai = inputData.A[qi[q]].SDP_sp_block[bidx[qk[q]]];
++                    ddk::gemm(n, Ai.de_ele, invzMat.de_ele, w1);
++                    ddk::gemm(n, xMat.de_ele, w1, G + (size_t)q * nn);
++                    ddk::symmetrize_upper(n, G + (size_t)q * nn);
++                }
++                // the pairs (i in the band, j <= i): cons is increasing, so j = cons[k2] <= imax means k2 <= kmax
++                for (int g0 = 0; g0 <= kmax; g0 += JB) {
++                    const int g1 = (g0 + JB <= kmax + 1) ? g0 + JB : kmax + 1;
++                    ddk::acc_zero(acc.data(), (size_t)RB * (g1 - g0));
++                    for (int b = 0; b < n; ++b) {
++                        const size_t off = (size_t)n * b;
++                        for (int k2 = g0; k2 < g1; ++k2) {
++                            const int j = cons[k2];
++                            int c = 0;
++                            for (int q = 0; q < nq; ++q) {
++                                if (qi[q] >= j) {
++                                    gp[c] = G + (size_t)q * nn + off;
++                                    ap[c] = &acc[(size_t)(k2 - g0) * RB + q];
++                                    c++;
++                                }
++                            }
++                            if (c > 0) {
++                                const SparseMatrix &Aj = inputData.A[j].SDP_sp_block[bidx[k2]];
++                                ddk::dot_cols(b + 1, Aj.de_ele + off, gp, ap, c);
++                            }
++                        }
++                    }
++                    for (int k2 = g0; k2 < g1; ++k2) {
++                        const int j = cons[k2];
++                        for (int q = 0; q < nq; ++q) {
++                            if (qi[q] >= j) {
++                                bMat.de_ele[qi[q] + (size_t)m * j] += ddk::acc_value(acc[(size_t)(k2 - g0) * RB + q]);
++                            }
++                        }
++                    }
++                }
++            }
++        }
++        free(buf);
++        w_all += omp_get_wtime() - ts;
++    }
++    (void)t0;
++    com.B_F1 += w_all;
++#else
++    (void)inputData; (void)currentPt; (void)com; (void)handled;
++#endif
++}
++
++bool Newton::compute_bMat_dense_block_ddk(InputData &inputData, int l, DenseMatrix &xMat, DenseMatrix &invzMat, ComputeTime &com) {
++#ifdef _OPENMP
++    if (!ddk::enabled() || omp_in_parallel()) {
++        return false;
++    }
++    const int m = bMat.nRow;
++    const int SDP_nBlock = inputData.SDP_nBlock;
++    const int nC = inputData.SDP_nConstraint[l];
++    const int n = xMat.nRow;
++    if (nC < 2 || n < 4 || xMat.type != DenseMatrix::DENSE || invzMat.type != DenseMatrix::DENSE) {
++        return false;
++    }
++    const int *cons = inputData.SDP_constraint[l];
++    const int *bidx = inputData.SDP_blockIndex[l];
++    if (!ddk_block_eligible(inputData, l, n)) {
++        return false;
++    }
++    const size_t nn = (size_t)n * (size_t)n;
++    int T = omp_get_max_threads();
++    if (T < 1) {
++        T = 1;
++    }
++    // scratch within the budget: W (one n x n per thread) and the batch's G's
++    double cap_mb = SDPA_OMP_MAX_PRIV_MB;
++    {
++        const char *e = getenv("SDPA_DDK_PRIV_MB");
++        if (e != NULL && atof(e) > 0.0) {
++            cap_mb = atof(e);
++        }
++    }
++    const double unit_mb = (double)nn * (double)sizeof(dd_real) / 1048576.0;
++    long units = (long)(cap_mb / unit_mb);
++    if (units < 2) {
++        units = 2;
++    }
++    int nW = T, Bsz;
++    if (units >= 5L * T) {
++        Bsz = 4 * T; // more G's at once only pays through larger tiles below
++    } else if (units >= 2L * T) {
++        Bsz = (int)(units - T);
++    } else {
++        nW = (int)(units / 2);
++        Bsz = (int)(units - nW);
++    }
++    if (Bsz > nC) {
++        Bsz = nC;
++    }
++    if (nW > Bsz) {
++        nW = Bsz;
++    }
++    static dd_real *scratch = NULL;
++    static size_t scratch_len = 0;
++    const size_t need = ((size_t)nW + (size_t)Bsz) * nn;
++    if (need > scratch_len) {
++        free(scratch);
++        scratch = NULL;
++        if (posix_memalign((void **)&scratch, 64, need * sizeof(dd_real)) != 0 || scratch == NULL) {
++            scratch_len = 0;
++            return false;
++        }
++        scratch_len = need;
++    }
++    dd_real *W = scratch, *Gs = scratch + (size_t)nW * nn;
++    // Tiles of IB x JB pairs: each sweep of a tile reads its IB + JB matrices once, so the memory traffic per pair
++    // falls as the tile grows; bounded by a column step's data ((IB + JB) columns) and the tile's running sums staying
++    // in a core's cache, and by leaving about two tasks a thread for a full batch.
++    const int IBMAX = 64;
++    int IB = 56, JB = 56;
++    while (IB > 8 && (double)(IB + JB) * (double)n * sizeof(dd_real) > 512.0 * 1024.0) {
++        IB--, JB--;
++    }
++    {
++        const double prod = (double)Bsz * (double)nC / (2.0 * (double)T);
++        int tb = (int)sqrt(prod > 1.0 ? prod : 1.0);
++        if (tb < 8) {
++            tb = 8;
++        }
++        if (tb < IB) {
++            IB = JB = tb;
++        }
++    }
++    double w_pre = 0.0, w_pair = 0.0;
++
++    for (int k0 = 0; k0 < nC; k0 += Bsz) {
++        const int kb = (k0 + Bsz < nC) ? Bsz : nC - k0;
++        double t0 = omp_get_wtime();
++#pragma omp parallel for schedule(dynamic, 1) num_threads(nW)
++        for (int q = 0; q < kb; ++q) {
++            const int i = cons[k0 + q];
++            const SparseMatrix &Ai = inputData.A[i].SDP_sp_block[bidx[k0 + q]];
++            dd_real *w1 = W + (size_t)omp_get_thread_num() * nn;
++            dd_real *g = Gs + (size_t)q * nn;
++            ddk::gemm(n, Ai.de_ele, invzMat.de_ele, w1);
++            ddk::gemm(n, xMat.de_ele, w1, g);
++            ddk::symmetrize_upper(n, g);
++        }
++        double t1 = omp_get_wtime();
++        w_pre += (t1 - t0) * nW;
++        // the largest constraint index of the batch: no j above it is owned by anybody here
++        int imax = -1;
++        for (int q = 0; q < kb; ++q) {
++            if (cons[k0 + q] > imax) {
++                imax = cons[k0 + q];
++            }
++        }
++        const int nTq = (kb + IB - 1) / IB, nTj = (nC + JB - 1) / JB;
++#pragma omp parallel num_threads(T)
++        {
++            std::vector<ddk::PairAcc> acc((size_t)IB * JB);
++            std::vector<int> own((size_t)IB * JB), nown(JB);
++            const dd_real *gp[IBMAX];
++            ddk::PairAcc *ap[IBMAX];
++#pragma omp for schedule(dynamic, 1) collapse(2)
++            for (int tq = 0; tq < nTq; ++tq) {
++                for (int tj = 0; tj < nTj; ++tj) {
++                    const int q0 = tq * IB, q1 = (q0 + IB < kb) ? q0 + IB : kb;
++                    const int g0 = tj * JB, g1 = (g0 + JB < nC) ? g0 + JB : nC;
++                    // the pairs of this tile: i owns j when i >= j (equal NonZeroEffect: the rule of the loop below)
++                    bool any = false;
++                    for (int k2 = g0; k2 < g1; ++k2) {
++                        const int j = cons[k2];
++                        int c = 0;
++                        if (j <= imax) {
++                            for (int q = q0; q < q1; ++q) {
++                                if (cons[k0 + q] >= j) {
++                                    own[(size_t)(k2 - g0) * IB + c++] = q;
++                                }
++                            }
++                        }
++                        nown[k2 - g0] = c;
++                        any = any || c > 0;
++                    }
++                    if (!any) {
++                        continue;
++                    }
++                    ddk::acc_zero(acc.data(), acc.size());
++                    for (int b = 0; b < n; ++b) {
++                        const size_t off = (size_t)n * b;
++                        for (int k2 = g0; k2 < g1; ++k2) {
++                            const int c = nown[k2 - g0];
++                            if (c == 0) {
++                                continue;
++                            }
++                            const int *ow = &own[(size_t)(k2 - g0) * IB];
++                            for (int u = 0; u < c; ++u) {
++                                gp[u] = Gs + (size_t)ow[u] * nn + off;
++                                ap[u] = &acc[(size_t)(k2 - g0) * IB + (ow[u] - q0)];
++                            }
++                            const SparseMatrix &Aj = inputData.A[cons[k2]].SDP_sp_block[bidx[k2]];
++                            ddk::dot_cols(b + 1, Aj.de_ele + off, gp, ap, c);
++                        }
++                    }
++                    for (int k2 = g0; k2 < g1; ++k2) {
++                        const int j = cons[k2];
++                        const int c = nown[k2 - g0];
++                        const int *ow = &own[(size_t)(k2 - g0) * IB];
++                        for (int u = 0; u < c; ++u) {
++                            const int i = cons[k0 + ow[u]]; // i >= j: the lower triangle, one writer per entry
++                            bMat.de_ele[i + (size_t)m * j] += ddk::acc_value(acc[(size_t)(k2 - g0) * IB + (ow[u] - q0)]);
++                        }
++                    }
++                }
++            }
++        }
++        w_pair += (omp_get_wtime() - t1) * T;
++    }
++    com.B_PRE += w_pre;
++    com.B_F1 += w_pre + w_pair;
++    return true;
++#else
++    (void)inputData; (void)l; (void)xMat; (void)invzMat; (void)com;
++    return false;
++#endif
++}
++
++/* su3 (2026-12-02): added. The pairs (i, j) owned by constraint i of block l under formula F1 or F2, as the pair loop
++   of compute_bMat_dense_SDP computes them, with one change: a DENSE A_j gives A_j . G by Rdot over its n^2 entries, one
++   pair after the other, each a chain of dependent QD additions; such pairs are gathered here, up to ddk::DOTK of them,
++   and computed together by ddk::dotk (one vector lane per pair, each lane Rdot's chain: the same values bit for bit).
++   They are added to bMat in their k2 order, and a pending run is added before any other pair, so every entry receives
++   the same additions in the same order as before. A function of its own, so that the loop there compiles as before. */
++__attribute__((noinline)) void Newton::bMat_pairs_dotk(InputData &inputData, int l, int i, int inz, FormulaType formula,
++                                                         DenseMatrix &xMat, DenseMatrix &work1, DenseMatrix &work2,
++                                                         bool &hasF2Gcal) {
++    const int m = bMat.nRow;
++    const int nConstraint = inputData.SDP_nConstraint[l];
++    const dd_real *dk_x[ddk::DOTK];
++    int dk_pos[ddk::DOTK];
++    int dk_n = 0, dk_len = 0;
++    dd_real dk_v[ddk::DOTK];
++    for (int k2 = 0; k2 < nConstraint; k2++) {
++        const int j = inputData.SDP_constraint[l][k2];
++        const int jb = inputData.SDP_blockIndex[l][k2];
++        const int jnz = inputData.A[j].SDP_sp_block[jb].NonZeroEffect;
++        SparseMatrix &Aj = inputData.A[j].SDP_sp_block[jb];
++        if ((inz < jnz) || ((inz == jnz) && (i < j))) {
++            continue;
++        }
++        const int pos = ((i > j) ? i : j) + m * ((i > j) ? j : i); // the lower triangle, as there
++        if (Aj.type == SparseMatrix::DENSE) {
++            if (formula == F2 && !hasF2Gcal) { // what calF2 does first for a DENSE A_j
++                Lal::let(work2, '=', xMat, '*', work1);
++                hasF2Gcal = true;
++            }
++            const int len = Aj.nRow * Aj.nCol;
++            if (dk_n > 0 && len != dk_len) {
++                ddk::dotk(dk_len, dk_x, work2.de_ele, dk_v, dk_n);
++                for (int q = 0; q < dk_n; q++) {
++                    bMat.de_ele[dk_pos[q]] += dk_v[q];
++                }
++                dk_n = 0;
++            }
++            dk_len = len;
++            dk_x[dk_n] = Aj.de_ele;
++            dk_pos[dk_n] = pos;
++            if (++dk_n == ddk::DOTK) {
++                ddk::dotk(dk_len, dk_x, work2.de_ele, dk_v, dk_n);
++                for (int q = 0; q < dk_n; q++) {
++                    bMat.de_ele[dk_pos[q]] += dk_v[q];
++                }
++                dk_n = 0;
++            }
++            continue;
++        }
++        if (dk_n > 0) {
++            ddk::dotk(dk_len, dk_x, work2.de_ele, dk_v, dk_n);
++            for (int q = 0; q < dk_n; q++) {
++                bMat.de_ele[dk_pos[q]] += dk_v[q];
++            }
++            dk_n = 0;
++        }
++        dd_real value;
++        if (formula == F1) {
++            calF1(value, work2, Aj);
++        } else {
++            calF2(value, work1, work2, xMat, Aj, hasF2Gcal);
++        }
++        bMat.de_ele[pos] += value;
++    }
++    if (dk_n > 0) {
++        ddk::dotk(dk_len, dk_x, work2.de_ele, dk_v, dk_n);
++        for (int q = 0; q < dk_n; q++) {
++            bMat.de_ele[dk_pos[q]] += dk_v[q];
++        }
++    }
++}
++
+ void Newton::compute_bMat_dense_SDP(InputData &inputData, Solutions &currentPt, WorkVariables &work, ComputeTime &com) {
+     int m = currentPt.mDim;
+     int SDP_nBlock = inputData.SDP_nBlock;
+ 
++    // su3 (2026-11-29): the small dense blocks first, together
++    std::vector<char> ddk_handled(SDP_nBlock > 0 ? SDP_nBlock : 1, 0);
++    compute_bMat_dense_small_ddk(inputData, currentPt, com, ddk_handled);
++
+     for (int l = 0; l < SDP_nBlock; ++l) {
++        if (ddk_handled[l]) {
++            continue;
++        }
+         DenseMatrix &xMat = currentPt.xMat.SDP_block[l];
+         DenseMatrix &invzMat = currentPt.invzMat.SDP_block[l];
+         DenseMatrix &work1_master = work.DLS1.SDP_block[l];
+         DenseMatrix &work2_master = work.DLS2.SDP_block[l];
+         const int nConstraint = inputData.SDP_nConstraint[l];
+ 
++        // su3 (2026-11-29): a block of dense constraints goes through the kernels of sdpa_ddkern
++        if (compute_bMat_dense_block_ddk(inputData, l, xMat, invzMat, com)) {
++            continue;
++        }
++
+         // ------------------------------------------------------------------
+         // Decide whether to run the k1 loop in parallel.
+         //
+@@ -1631,6 +2081,11 @@ void Newton::compute_bMat_dense_SDP(InputData &inputData, Solutions &currentPt,
+                 }
+                 a_pre += Time::rGetUseTime() - t_start2;
+ 
++                // su3 (2026-12-02): F1 and F2 with ddk::dotk go through bMat_pairs_dotk (the same pairs, Rdot's values);
++                // the loop below is left as it was, so that it compiles as before
++                if ((formula == F1 || formula == F2) && ddk::dotk_enabled()) {
++                    bMat_pairs_dotk(inputData, l, i, inz, formula, xMat, work1, work2, hasF2Gcal);
++                } else
+                 for (int k2 = 0; k2 < nConstraint; k2++) {
+                     int j = inputData.SDP_constraint[l][k2];
+                     int jb = inputData.SDP_blockIndex[l][k2];
+@@ -2698,3 +3153,6 @@ void Newton::display_sparse_bMat(FILE *fpout) {
+ }
+ 
+ } // namespace sdpa
++
++// su3 (2026-11-29): the kernels' definitions are compiled with this file (no change to the build system)
++#include "sdpa_ddkern.cpp"
+diff --git a/sdpa_newton.h b/sdpa_newton.h
+index 77d3cfa..5d298b9 100644
+--- a/sdpa_newton.h
++++ b/sdpa_newton.h
+@@ -22,6 +22,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307 USA
+ #ifndef __sdpa_newton_h__
+ #define __sdpa_newton_h__
+ 
++#include <vector>
+ #include <sdpa_dataset.h>
+ /* MODIFIED from upstream (GPLv2 2a notice), 2026-08-23: declares census_bMat_sparse_SDP, the sparse-assembly eligibility and behaviour census. See git log. */
+ #include <sdpa_chordal.h>
+@@ -141,6 +142,16 @@ class Newton {
+ 
+     // B_{i,j} = (X A_i Z^{-1}) \bullet A_j
+     void compute_bMat_dense_SDP(InputData &inputData, Solutions &currentPt, WorkVariables &work, ComputeTime &com);
++    // su3 (2026-11-29): one block whose constraints are all dense, by the kernels of sdpa_ddkern (batches of
++    // constraints, the pair loop in tiles over the upper triangle). False when the block does not qualify.
++    bool compute_bMat_dense_block_ddk(InputData &inputData, int l, DenseMatrix &xMat, DenseMatrix &invzMat, ComputeTime &com);
++    // the small dense blocks together, one parallel region for all of them (rows of the matrix as tasks); handled[l] is
++    // set for the blocks done here
++    void compute_bMat_dense_small_ddk(InputData &inputData, Solutions &currentPt, ComputeTime &com, std::vector<char> &handled);
++    bool ddk_block_eligible(InputData &inputData, int l, int n);
++    // su3 (2026-12-02): the F1/F2 pairs of one constraint with dense A_j through ddk::dotk (Rdot's values)
++    void bMat_pairs_dotk(InputData &inputData, int l, int i, int inz, FormulaType formula, DenseMatrix &xMat,
++                         DenseMatrix &work1, DenseMatrix &work2, bool &hasF2Gcal);
+ 
+     // B_{i,j} = (X A_i Z^{-1}) \bullet A_j
+     void compute_bMat_sparse_SDP(InputData &inputData, Solutions &currentPt, WorkVariables &work, ComputeTime &com);
+diff --git a/sdpa_parts.cpp b/sdpa_parts.cpp
+index f7d21d0..c894e66 100644
+--- a/sdpa_parts.cpp
++++ b/sdpa_parts.cpp
+@@ -28,6 +28,41 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307 USA
+ 
+ namespace sdpa {
+ 
++// su3 (2026-11-29): two feasibility tolerances in place of the one epsilonDash, set by the environment (default: the
++// parameter file's epsilonDash for both, the behaviour before):
++//   SDPA_EPSDASH_MAT   for the matrix residual (normDualMat; the result file's p.feas.error),
++//   SDPA_EPSDASH_VEC   for the vector residual (normPrimalVec; the result file's d.feas.error).
++// Why: once the matrix residual is below its tolerance the solver takes it for zero and stops correcting it
++// (Newton::Make_gVec, compute_DzMat), so it stays where it was when declared. On the SU(3) L12 scan SDP a residual of
++// 5.6e-12 left that way (epsilonDash 1e-11) moved the optimum by 6.5e-3: the dual matrix is ~1e9 times the residual's
++// weight. The vector residual is corrected at every step whatever the phase and sits at its rounding floor (1e-13 to
++// 4e-10 there), so it needs a loose tolerance for the solver to declare pdOPT at all.
++static double su3_eps_env(const char *name, double dflt) {
++    const char *t = getenv(name);
++    if (t != NULL && t[0] != '\0') {
++        char *e = NULL;
++        const double v = strtod(t, &e);
++        if (e != t && v > 0.0) {
++            return v;
++        }
++    }
++    return dflt;
++}
++static dd_real su3_eps_vec(Parameter &param) {
++    static double v = -1.0;
++    if (v < 0.0) {
++        v = su3_eps_env("SDPA_EPSDASH_VEC", param.epsilonDash);
++    }
++    return dd_real(v);
++}
++static dd_real su3_eps_mat(Parameter &param) {
++    static double v = -1.0;
++    if (v < 0.0) {
++        v = su3_eps_env("SDPA_EPSDASH_MAT", param.epsilonDash);
++    }
++    return dd_real(v);
++}
++
+ ComputeTime::ComputeTime() {
+     Predictor = 0.0;
+     Corrector = 0.0;
+@@ -228,6 +263,8 @@ void Parameter::display(FILE *fpout) {
+     fprintf(fpout, "betaBar      = %8.3e\n", betaBar);
+     fprintf(fpout, "gammaStar    = %8.3e\n", gammaStar);
+     fprintf(fpout, "epsilonDash  = %8.3e\n", epsilonDash);
++    fprintf(fpout, "epsilonDash (matrix residual, SDPA_EPSDASH_MAT) = %8.3e\n", su3_eps_mat(*this).x[0]);
++    fprintf(fpout, "epsilonDash (vector residual, SDPA_EPSDASH_VEC) = %8.3e\n", su3_eps_vec(*this).x[0]);
+     return;
+ }
+ 
+@@ -667,13 +704,12 @@ RatioInitResCurrentRes::~RatioInitResCurrentRes() {
+ RatioInitResCurrentRes::RatioInitResCurrentRes(Parameter &param, Residuals &initRes) { initialize(param, initRes); }
+ 
+ void RatioInitResCurrentRes::initialize(Parameter &param, Residuals &initRes) {
+-    dd_real accuracy = param.epsilonDash;
+-    if (initRes.normPrimalVec < accuracy) {
++    if (initRes.normPrimalVec < su3_eps_vec(param)) {
+         primal = 0.0;
+     } else {
+         primal = 1.0;
+     }
+-    if (initRes.normDualMat < accuracy) {
++    if (initRes.normDualMat < su3_eps_mat(param)) {
+         dual = 0.0;
+     } else {
+         dual = 1.0;
+@@ -756,15 +792,14 @@ void SolveInfo::update(InputData &inputData, DenseLinearSpace &initPt_xMat, Dens
+     Lal::let(x0zMat, '=', initPt_xMat, '.', currentPt.zMat);
+     Lal::let(xMatz0, '=', currentPt.xMat, '.', initPt_zMat);
+ 
+-    dd_real accuracy = param.epsilonDash;
+ 
+-    if (currentRes.normPrimalVec <= accuracy) {
++    if (currentRes.normPrimalVec <= su3_eps_vec(param)) {
+         // rMessage("primal accuracy");
+         if (xMatz0 < etaPrimal) {
+             etaPrimal = xMatz0;
+         }
+     }
+-    if (currentRes.normDualMat <= accuracy) {
++    if (currentRes.normDualMat <= su3_eps_mat(param)) {
+         // rMessage("dual accuracy");
+         if (x0zMat < etaDual) {
+             etaDual = x0zMat;
+@@ -772,17 +807,17 @@ void SolveInfo::update(InputData &inputData, DenseLinearSpace &initPt_xMat, Dens
+     }
+ 
+     // primal is infeasible and dual is feasible
+-    if (currentRes.normPrimalVec > accuracy && currentRes.normDualMat <= accuracy) {
++    if (currentRes.normPrimalVec > su3_eps_vec(param) && currentRes.normDualMat <= su3_eps_mat(param)) {
+         rho = primal * x0zMat / ((primal + (1.0 - primal) * omega) * etaDual + xMatzMat);
+     }
+ 
+     // primal is feasible and dual is infeasible
+-    if (currentRes.normPrimalVec <= accuracy && currentRes.normDualMat > accuracy) {
++    if (currentRes.normPrimalVec <= su3_eps_vec(param) && currentRes.normDualMat > su3_eps_mat(param)) {
+         rho = dual * xMatz0 / ((dual + (1.0 - dual) * omega) * etaPrimal + xMatzMat);
+     }
+ 
+     // primal and dual are infeasible
+-    if (currentRes.normPrimalVec > accuracy && currentRes.normDualMat > accuracy) {
++    if (currentRes.normPrimalVec > su3_eps_vec(param) && currentRes.normDualMat > su3_eps_mat(param)) {
+         rho = (dual * xMatz0 + primal * x0zMat) / ((primal * dual + omega * (primal * (1.0 - dual) + (1.0 - primal) * dual)) * x0z0 + xMatzMat);
+     }
+     // rMessage("eta Primal = " << etaPrimal);
+@@ -820,15 +855,14 @@ void SolveInfo::update(double &lambda, InputData &inputData, Solutions &currentP
+         xMatz0 += lambda * currentPt.xMat.LP_block[b];
+     }
+ 
+-    dd_real accuracy = param.epsilonDash;
+ 
+-    if (currentRes.normPrimalVec <= accuracy) {
++    if (currentRes.normPrimalVec <= su3_eps_vec(param)) {
+         // rMessage("primal accuracy");
+         if (xMatz0 < etaPrimal) {
+             etaPrimal = xMatz0;
+         }
+     }
+-    if (currentRes.normDualMat <= accuracy) {
++    if (currentRes.normDualMat <= su3_eps_mat(param)) {
+         // rMessage("dual accuracy");
+         if (x0zMat < etaDual) {
+             etaDual = x0zMat;
+@@ -836,17 +870,17 @@ void SolveInfo::update(double &lambda, InputData &inputData, Solutions &currentP
+     }
+ 
+     // primal is infeasible and dual is feasible
+-    if (currentRes.normPrimalVec > accuracy && currentRes.normDualMat <= accuracy) {
++    if (currentRes.normPrimalVec > su3_eps_vec(param) && currentRes.normDualMat <= su3_eps_mat(param)) {
+         rho = primal * x0zMat / ((primal + (1.0 - primal) * omega) * etaDual + xMatzMat);
+     }
+ 
+     // primal is feasible and dual is infeasible
+-    if (currentRes.normPrimalVec <= accuracy && currentRes.normDualMat > accuracy) {
++    if (currentRes.normPrimalVec <= su3_eps_vec(param) && currentRes.normDualMat > su3_eps_mat(param)) {
+         rho = dual * xMatz0 / ((dual + (1.0 - dual) * omega) * etaPrimal + xMatzMat);
+     }
+ 
+     // primal and dual are infeasible
+-    if (currentRes.normPrimalVec > accuracy && currentRes.normDualMat > accuracy) {
++    if (currentRes.normPrimalVec > su3_eps_vec(param) && currentRes.normDualMat > su3_eps_mat(param)) {
+         rho = (dual * xMatz0 + primal * x0zMat) / ((primal * dual + omega * (primal * (1.0 - dual) + (1.0 - primal) * dual)) * x0z0 + xMatzMat);
+     }
+     // rMessage("eta Primal = " << etaPrimal);
+@@ -925,17 +959,16 @@ bool Phase::initialize(Residuals &initRes, SolveInfo &solveInfo, Parameter &para
+ 
+ bool Phase::updateCheck(Residuals &currentRes, SolveInfo &solveInfo, Parameter &param) {
+     const dd_real NONZERO = 1.0e-6;
+-    dd_real accuracy = param.epsilonDash;
+     value = SolveInfo::noINFO;
+ 
+-    if (currentRes.normPrimalVec <= accuracy) {
+-        if (currentRes.normDualMat <= accuracy) {
++    if (currentRes.normPrimalVec <= su3_eps_vec(param)) {
++        if (currentRes.normDualMat <= su3_eps_mat(param)) {
+             value = SolveInfo::pdFEAS;
+         } else {
+             value = SolveInfo::pFEAS;
+         }
+     }
+-    if (value == SolveInfo::noINFO && currentRes.normDualMat <= accuracy) {
++    if (value == SolveInfo::noINFO && currentRes.normDualMat <= su3_eps_mat(param)) {
+         value = SolveInfo::dFEAS;
+     }
+     if (value == SolveInfo::pdFEAS) {

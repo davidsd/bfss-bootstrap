@@ -1,0 +1,8 @@
+# k12_probe_v1 (2026-12-03): 59 min on one node for the memory per kept member and the rates of the largest sectors
+# (none can finish in the hour; nothing inside a sector is resumable, so their real runs are sized from this).
+# ND VLIM_GB labels
+2 64 Pi:1,X:4,psi:4
+2 64 X:6,psi:4
+2 56 Pi:1,X:7,psi:2
+1 24 Pi:2,X:5,psi:2
+1 30 psi:8

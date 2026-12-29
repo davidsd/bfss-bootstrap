@@ -1,0 +1,27 @@
+#!/bin/bash
+#SBATCH --ntasks=1 --chdir=/path/to/home/BFSS/su4/fig --output=/path/to/home/BFSS/su4/fig/logs/%x-%j.out
+# su4figdd_t3.sb (2026-12-07; t2.sb + an optional 4th column PARAM, the SDPA parameter file of that task (L11 lower edge beyond 261 degrees diverges with l12scan2.param, converges with lambdaStar 1e2)): cluster C's version of workstation A's su4figdd_c.sb, ONE solver process a job
+# (cluster C allocates logical CPUs; no numactl): the process runs on one hardware thread of each physical core of the
+# allocation (taskset), OpenMP threads = those cores. TASKS: lines "LEVEL N K"; claims by mkdir claims/L<LEVEL>_<N>_<K>
+# (jobs here share them); a task whose L<LEVEL>/dd/k<K>.json exists is skipped.
+# usage: sbatch -J su4fddt -p C-Short -c 16 --mem=8G -t 8:00:00 su4figdd_t3.sb TASKS
+set -u
+F=/path/to/home/BFSS/su4/fig; TASKS=$1
+mkdir -p $F/claims
+ALLOWED=$(grep Cpus_allowed_list /proc/self/status | cut -f2)
+CPUS=$(lscpu -p=CPU,CORE | grep -v '^#' | awk -F, -v a="$ALLOWED" 'BEGIN{n=split(a,r,","); for(i=1;i<=n;i++){m=split(r[i],b,"-"); lo=b[1]; hi=(m==2?b[2]:b[1]); for(c=lo;c<=hi;c++) ok[c]=1}} ($1 in ok) && !($2 in seen){seen[$2]=1; print $1}' | paste -sd,)
+TH=$(echo $CPUS | tr ',' '\n' | wc -l)
+echo "start $(date) host $(hostname) job ${SLURM_JOB_ID:-none} tasks $TASKS ($(wc -l < $TASKS) lines) allowed [$ALLOWED] -> $TH threads on cpus $CPUS"
+while read -r L N K PAR; do
+  [ -z "${L:-}" ] && continue
+  [ -s $F/L$L/dd/k$K.json ] && continue
+  mkdir $F/claims/L${L}_${N}_${K} 2>/dev/null || continue
+  mkdir -p $F/L$L/dd
+  PIN="taskset -c $CPUS" TH=$TH bash $F/bin/su4dd_dir_t2.sh $F/L$L/kx $F/L$L/dd $N $K ${PAR:-} > $F/L$L/dd/k$K.drv 2>&1
+  if [ -s $F/L$L/dd/k$K.json ]; then fails=0
+  else fails=$(( ${fails:-0} + 1 )); rmdir $F/claims/L${L}_${N}_${K}; echo "$(date +%T) L$L k $K FAILED (claim released), $fails in a row"
+       (( fails >= 3 )) && { echo "stopping: 3 failures in a row"; exit 3; }; continue; fi
+  echo "$(date +%T) L$L k $K of $N: $(grep -o '"phase": "[A-Za-z]*"' $F/L$L/dd/k$K.json 2>/dev/null) $(grep -o '"seconds": [0-9]*' $F/L$L/dd/k$K.json 2>/dev/null)"
+done < $TASKS
+echo "end $(date)"
+# R-Infinite only at >= 4 GB per CPU (the cluster's rule): these jobs go to C-Short / C-Infinite

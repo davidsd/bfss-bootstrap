@@ -1,0 +1,94 @@
+# Supersymmetric Yang-Mills quantum mechanics from D = 4 (4 supercharges): X, Pi in 3 x adjoint, psi in 4 x adjoint,
+# Spin(3) x U(1)_R x SU(N). The required run is N = 2.
+#
+# Sources (old repository bfss_packed_bootstrap, branch symqm-restore, commit a0f018f, read with git show):
+#   tools/symqm/sq/spec.py       D = 4: d = 3 vector components, s = 4 real spinor components, R_KIND u1; x2, K
+#   tools/symqm/sq/model.py      Q, H, G, the Spin(d) generators, R_r/i = -1/4 psi_a R_r psi_a, x2 = X.X/36,
+#                                K = -Pi.Pi/72, the row families (level.py: ... global_one_sided, r_one_sided)
+#   tools/symqm/sq/clifford.py   the real symmetric gammas and the R generators: the commutant of the Clifford module
+#                                (one complex structure for d = 3, Gamma^1 Gamma^2 Gamma^3)
+#
+# Units: sq/model.py writes the D = 10 formulas of bfss_su2.py (SO(3)-vector SU(2), eps-hat = i eps) with I < d and
+# spinor index < s. Here they are written as in bfss.model, in bfss_sun.py's SU(N) units: at N = 2 the components are
+# X_A = X_a, Pi_A = Pi_a / 2, psi_A = psi_a, and the brackets X Pi = 1, psi psi = 2 (trace form) are sq's
+# [X_a, Pi_b] = d_ab, {psi_a, psi_b} = d_ab.
+#
+# Conventions that differ from the old files:
+#   - The R generators use the planner's commutant basis, Commutant[r] (docs/MODEL_FORMAT.md 10.4, 10.10), instead of
+#     clifford.py's Pauli-product quaternion units; -1/8 i Tr(psi R psi) is model.py's normalisation
+#     R_r = -1/4 i psi_a R_r psi_a at N = 2.
+#   - x2 and K keep sq's normalisation exactly: X.X/36 and -Pi.Pi/72 at N = 2, i.e. 36 = 9 N^2 with d = 9 for every D
+#     in sq. For general N they are written with that 9 N^2.
+#   - energy is added as an observable (sq has only x2 and K).
+#
+# Symmetries:
+#   - used by the old code: Spin(3), U(1)_R (its weight, and r_one_sided rows), the gauge SU(2); fermion
+#     parity, which are always on;
+#   - marked old (docs/MODEL_FORMAT.md 10.12): K0 (conjugation, X -> -X, Pi -> -Pi), for the old reality mode
+#     "rows" (sq/spec.py line 56; "sector": the weight rule of sq/evalk.py lines 38-39, "rows": the rows of
+#     sq/level.py lines 405-409). sq states its reality as an antiunitary fixing every letter of its weight basis
+#     (level.py line 407); that it gives the same moments as K0 here is unchecked (step 3 compares the counts);
+#   - not old: the sign gradings (sq imposes none beyond fermion parity); C (L -> -L^T, a gauge rotation at N = 2).
+#
+# Checked by hand (no program run):
+#   - Q, H, G against sq/model.py at N = 2, with the dictionary of bfss.model (sq/model.py states that the closure
+#     {Q, Q} = -2 delta H - 2 Gamma^K X^K_a G_a holds for D = 3, 4, 6, 10 and is tested for each);
+#   - R[r] is Hermitian (Commutant[r] is real antisymmetric) and commutes with H and maps Q into the span of Q, since
+#     Commutant[r] commutes with every Gamma[I];
+#   - K0 maps H to H, Q to -Q and G to -G, and C maps H and Q to themselves, for every N: each reverses the matrix
+#     order of the traces, and the fermion reordering this needs leaves only traces of Gamma[I], which vanish.
+model sym_qm_d4
+
+parameter N : integer
+
+group spin  : Spin(3) role=global
+group gauge : SU(N)   role=gauge
+rep V = spin.vector
+rep S = spin.spinor                       # real, 4 components
+rep C = spin.commutant                    # 1 complex structure: U(1)_R
+rep A = gauge.adjoint
+
+letter X   : boson   real rep=(V, A) weight=2 dagger=+1
+letter Pi  : boson   real rep=(V, A) weight=4 dagger=-1
+letter psi : fermion real rep=(S, A) weight=3 dagger=+1
+
+bracket X Pi = 1
+bracket Pi X = -1
+bracket psi psi = 2
+
+operator Q[al: S] odd antihermitian = - Gamma[I](al, be) Tr(Pi[I] psi[be])
+    + 1/4 GammaAS[I, J](al, be) Tr(X[I] X[J] psi[be])
+
+operator H even hermitian = - Tr(Pi[I] Pi[I])
+    - 1/16 Tr(X[I] X[J] X[I] X[J])
+    + 1/16 Tr(X[I] X[I] X[J] X[J])
+    - 1/8 Gamma[I](al, be) Tr(psi[al] X[I] psi[be])
+    + 1/8 Gamma[I](al, be) Tr(psi[al] psi[be] X[I])
+
+operator G[a: A] even hermitian = Tr([X[J], Pi[J]] Dual[a])
+    - 1/2 Tr(psi[ga] psi[ga] Dual[a])
+
+operator R[r: C] even hermitian = - 1/8 i Commutant[r](al, be) Tr(psi[al] psi[be])
+
+hamiltonian H
+supercharges Q
+gauge_generators G
+global_generators R
+
+closure {Q[al], Q[be]} = -2 delta[al, be] H - Gamma[L](al, be) X[L, a] G[a]
+
+symmetry fermion_parity
+symmetry gradings solve
+symmetry antiunitary K0 old { X: -1 * delta(V), Pi: -1 * delta(V), psi: +1 * identity(S) }
+symmetry charge_conjugation { X: -transpose, Pi: -transpose, psi: -transpose }
+
+observable x2 = 1/(18 N^2) Tr(X[I] X[I])                       # sq: X.X/36 at N = 2
+observable K = - 1/(9 N^2) Tr(Pi[I] Pi[I])                      # sq: -Pi.Pi/72 at N = 2
+observable energy = H
+
+state vacuum {                            # old: ward, ward_one_sided, gauss, annihilation, global_one_sided, r_one_sided
+  gauge singlet
+  support singlet
+  preserved Q
+  energy zero
+}

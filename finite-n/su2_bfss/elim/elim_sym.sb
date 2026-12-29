@@ -1,0 +1,97 @@
+#!/bin/bash
+#SBATCH -N 1 --exclusive
+#SBATCH -o /path/to/scratch/BFSS/su2/logs/%x_%j.out
+# su2elim on cluster B: the exact elimination of a rows payload with SparseRREF instead of the engine's dense step,
+# on one AMD node: export -> SparseRREF -> import -> verify (-> compare with the engine's payload, controls).
+# usage: sbatch -J su2-elim-NAME -p amddebugq --mem=<..>G -t <time> elim_sym.sb NAME ROWS_PAYLOAD [ENGINE_ELIM_PAYLOAD]
+#   results in /path/to/scratch/BFSS/su2/elim/NAME: elim_NAME.bin (the elimination payload, for MQM_LOAD_ELIM),
+#   NAME.mtx.perm, NAME.rref.piv, log/<job id>/<step>.log (each with /usr/bin/time -v).
+#   environment (all optional):
+#     T          threads of SparseRREF (default: the cores of one socket; more than a socket: not pinned)
+#     POLICY     SparseRREF --policy: lean, balanced or fast (default balanced)
+#     REPLAY_MB  SPARSERREF_REPLAY_MB: memory for the matrices of primes reduced side by side, one per thread.
+#                Default here: enough for T primes at once, from the matrix's entry count (SparseRREF's own default,
+#                256 MB, allows 5 primes at a time at L14: that run kept about 5 of 32 threads busy)
+#     VERBOSE=1  SparseRREF -V: its progress lines (the modulus reached and the time of each batch of primes)
+#     METHOD     SparseRREF --method (default 1, the leftmost pivots = the engine's). 0 or 2: SparseRREF's own pivot
+#                choice (less fill-in, faster); `import --repivot` then converts the map exactly to the leftmost
+#                pivots. Files NAME.m<METHOD>.rref and elim_NAME_m<METHOD>.bin
+#     DIGITS     also write elim_NAME_d<DIGITS>.bin, every coefficient rounded to DIGITS significant digits
+#     STEPS      default "selftest export rref import verify compare control"; also: profile (a second SparseRREF
+#                run with the profiling build: phase times, number of primes), digits (needs DIGITS)
+#     SCR=local  the Matrix Market file and SparseRREF's output on the node's /local1 (deleted with the job)
+#                instead of the result folder (use it when they are many GB)
+#     KEEP=1     keep the Matrix Market file and SparseRREF's output in the result folder
+set -uo pipefail
+export PATH=/cm/shared/apps/slurm/current/bin:$PATH LANG=C
+[ $# -ge 2 ] || { echo "usage: elim_sym.sb NAME ROWS_PAYLOAD [ENGINE_ELIM_PAYLOAD]"; exit 2; }
+NAME=$1; ROWS=$2; REF=${3:-}
+W=$HOME/su2bfss; TOOL=$W/elim/su2elim.py; BIN=${BIN:-$W/bin/sparserref-cpu}; PROF=${PROF:-$W/bin/sparserref-profile}
+O=/path/to/scratch/BFSS/su2/elim/$NAME; LOG=$O/log/${SLURM_JOB_ID:-manual}; mkdir -p $LOG
+STEPS=${STEPS:-"selftest export rref import verify compare control"}
+has() { case " $STEPS " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+CORES=$(lscpu -p=CORE,SOCKET | grep -v '^#' | sort -u | wc -l)
+S0=$(lscpu -p=CPU,SOCKET | grep -v '^#' | awk -F, '$2==0{printf "%s%s", (n++?",":""), $1}')
+NS0=$(lscpu -p=CORE,SOCKET | grep -v '^#' | sort -u | awk -F, '$2==0' | wc -l)
+T=${T:-$NS0}; PT=${PT:-$CORES}; POLICY=${POLICY:-balanced}
+PIN=""; PINL=none; [ "$T" -le "$NS0" ] && { PIN="taskset -c $S0"; PINL="socket 0"; }   # one process's threads on one socket
+VB=""; [ "${VERBOSE:-0}" = 1 ] && VB="-V -ps 1000"
+SCRDIR=$O; [ "${SCR:-}" = local ] && { SCRDIR=/local1/$USER/${SLURM_JOB_ID:?}; mkdir -p $SCRDIR || exit 3; }
+METHOD=${METHOD:-1}; MTX=${MTX:-$SCRDIR/$NAME.mtx}; RREF=$SCRDIR/$NAME.rref; OUT=$O/elim_$NAME.bin
+RP=""; [ "$METHOD" = 1 ] || { RREF=$SCRDIR/$NAME.m$METHOD.rref; OUT=$O/elim_${NAME}_m$METHOD.bin; RP="--repivot"; }
+[ -f "$ROWS" ] || { echo "no rows payload $ROWS"; exit 4; }
+echo "start $(date) host $(hostname) cpu $(lscpu | grep -m1 'Model name' | sed 's/.*: *//') cores $CORES (socket 0: $NS0) job ${SLURM_JOB_ID:-none}"
+echo "name $NAME rows $ROWS reference ${REF:-none} dir $O scratch $SCRDIR"
+echo "sparserref $BIN md5 $(md5sum < $BIN | cut -c1-12) threads $T method $METHOD policy $POLICY replay_mb ${REPLAY_MB:-auto} pin $PINL; $(python3 --version), $PT workers; steps: $STEPS"
+fail=0
+# step NAME COMMAND...: the command under /usr/bin/time -v, its output in log/NAME.log; wall time and peak memory printed
+step() {
+  local n=$1; shift
+  /usr/bin/time -v "$@" > $LOG/$n.log 2>&1 < /dev/null; local rc=$?
+  echo "== $n exit=$rc wall $(grep -a 'Elapsed (wall clock)' $LOG/$n.log | sed 's/.*): //') maxrss $(grep -a 'Maximum resident' $LOG/$n.log | awk '{printf "%.2f GiB", $NF/1048576}') cpu $(grep -a 'User time' $LOG/$n.log | awk '{print $NF}') s"
+  tr '\r' '\n' < $LOG/$n.log | grep -a -E "^(export|import|repivot|verify|compare|corrupt):|^su2elim:|spent|^rank:|^nnz:|^using|Reconstruct|Rank:|changes the support|^PROFILE (forward|reconstruct|backsub)|PROFILE_MEM rref done|ALL TESTS|Error|rror:|Traceback|what\(\)" | cut -c1-400 | sed 's/^/   /'
+  return $rc
+}
+if has selftest; then
+  step selftest python3 $W/elim/test_small.py $LOG/selftest $BIN || { echo "SELFTEST FAILED (su2elim.py or the SparseRREF binary on this node)"; exit 5; }
+  rm -rf $LOG/selftest
+fi
+if has export; then step export python3 $TOOL export $ROWS $MTX --perm $O/$NAME.mtx.perm || exit 6; ls -la $MTX | cut -d' ' -f5-; fi
+if has rref || has profile; then
+  [ -f $MTX ] || { echo "no $MTX (run the export step)"; exit 6; }
+  if [ -z "${REPLAY_MB:-}" ]; then   # SparseRREF counts 24 bytes an entry of the input and of the result for a prime
+    NNZ=$(grep -m1 -v '^%' $MTX | awk '{print $3}'); REPLAY_MB=$(( T * (NNZ * 30 / 1048576 + 16) )); [ $REPLAY_MB -ge 256 ] || REPLAY_MB=256
+  fi
+  export SPARSERREF_REPLAY_MB=$REPLAY_MB; echo "   replay_mb $REPLAY_MB"
+fi
+if has rref; then
+  step rref $PIN $BIN -F QQ -t $T --method $METHOD --policy $POLICY $VB --output-pivots -o $RREF $MTX || exit 7
+  [ "$SCRDIR" = "$O" ] || cp -f $RREF.piv $O/$(basename $RREF).piv; ls -la $RREF | cut -d' ' -f5-
+fi
+if has profile; then
+  step profile $PIN $PROF -F QQ -t $T --method $METHOD --policy $POLICY -o $RREF.prof $MTX
+  echo "   profile output $(md5sum < $RREF.prof | cut -c1-16), timed output $(md5sum < $RREF | cut -c1-16)"; rm -f $RREF.prof
+fi
+if has import; then step import python3 $TOOL import $RREF $O/$NAME.mtx.perm $OUT --pivots $O/$(basename $RREF).piv $RP -t $PT || exit 8; fi
+if has verify; then step verify python3 $TOOL verify $ROWS $OUT -t $PT || { echo "VERIFY FAILED"; fail=1; }; fi
+if has compare && [ -n "$REF" ]; then
+  step compare python3 $TOOL compare $OUT $REF || { echo "COMPARE: NOT EQUAL"; fail=1; }
+  echo "   md5 ours $(md5sum < $OUT | cut -c1-16) engine $(md5sum < $REF | cut -c1-16); cmp: $(cmp -s $OUT $REF && echo identical || echo different)"
+fi
+if has control; then
+  # controls of the checks themselves: the engine's own payload must pass verify; a payload with one coefficient
+  # changed (a line in the middle of the solved map) must fail verify and compare
+  [ -n "$REF" ] && { step verify_engine python3 $TOOL verify $ROWS $REF -t $PT || { echo "CONTROL FAILED: the engine's payload does not pass verify"; fail=1; }; }
+  python3 $TOOL corrupt $OUT $SCRDIR/$NAME.bad.bin --line 0 > $LOG/corrupt.log 2>&1; sed 's/^/   /' $LOG/corrupt.log
+  step verify_bad python3 $TOOL verify $ROWS $SCRDIR/$NAME.bad.bin -t $PT && { echo "CONTROL FAILED: a wrong payload passed verify"; fail=1; }
+  step compare_bad python3 $TOOL compare $OUT $SCRDIR/$NAME.bad.bin && { echo "CONTROL FAILED: a wrong payload compared equal"; fail=1; }
+  rm -f $SCRDIR/$NAME.bad.bin
+fi
+if has digits && [ -n "${DIGITS:-}" ]; then
+  step digits python3 $TOOL import $RREF $O/$NAME.mtx.perm ${OUT%.bin}_d$DIGITS.bin --pivots $O/$(basename $RREF).piv $RP --digits $DIGITS -t $PT || fail=1
+  step digits_compare python3 $TOOL compare ${OUT%.bin}_d$DIGITS.bin $OUT --tol 1e-$DIGITS || { echo "DIGITS: beyond the tolerance"; fail=1; }
+fi
+[ "${KEEP:-0}" = 1 ] || [ "$SCRDIR" != "$O" ] || rm -f $MTX $RREF      # the large intermediates
+ls -la $O | tail -n +2 | cut -d' ' -f5-
+echo "end $(date) fail=$fail"
+exit $fail

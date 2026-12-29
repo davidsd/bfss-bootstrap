@@ -1,0 +1,5 @@
+level	x4_min_primal	x4_min_dual	x2_at_min	K_at_min	relative_gap	solver	files
+9	0.0865507052236	0.0865507052236	0.2844503283	0.5097605289	pdOPT, epsilonStar 1e-20	engine (gram_bench), SDPA-DD	L9_scan_x2_x4.jsonl, L9_scan_K_x4.jsonl
+10	0.089810287121	0.089810287120	0.2899300041	0.5124447907	1.1e-12	SDPA-DD (unmodified fork)	L10_L11_solves.tsv
+11	0.0906245365372	0.0906245365357	0.2912616843	0.5134162277	1.6e-12	SDPA-DD (unmodified fork)	L10_L11_solves.tsv
+12	0.094240102535019	0.094240102533728	0.2966521658	0.5168275641	1.3e-12	SDPA-DD (the 2026-12-01 copy, threaded), aligned basis	L12_first.json, L12_rotated.json, L12_*.verify

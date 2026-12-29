@@ -1,0 +1,87 @@
+#!/bin/bash
+#SBATCH -A ACCOUNT -p compute --nodes=1 --ntasks-per-node=1 --cpus-per-task=128 --mem=249208M -t 3:00:00
+#SBATCH -o /path/to/scratch/BFSS/su3/logs/%x_%j.out
+# ddl12x4_exp.sb (2026-12-08): one
+# solve of the SU(3) L12 scan SDP (post_k8/kx: body.dat-s.ddcache) for min sum_o w_o o, the weights given as
+# "x4:1[,x2:w][,K:w]" (objective_x4.txt from kobj12_exp.sb), as ddl12e_exp.sb (binary k9, 128 threads, interleaved
+# memory, SDPA_EPSDASH_MAT 1e-30 / VEC 1e-8, l12scan2.param, start from scan144/init.sol, the iterate at mu ~7e-3 that
+# started the island's directions) and the solution dumped in double-double (SDPA_SOL_DUMP) for ddverify4 / ddrotate.
+# Output OUT/<TAG>.json: phase, the objective on both sides, x4, x2, K at the primal solution, iterations, seconds;
+# OUT/<TAG>.log (iterations), .xvec, .result, .sol, .head.
+# usage: sbatch -J ddL12x4 ddl12x4_exp.sb TAG "x4:1" [PARAM]
+set -u
+TAG=$1; SPEC=$2; X=/path/to/scratch/BFSS/su3; D=$X/ddscan
+P=${3:-$D/l12scan2.param}; OUT=${OUT:-$X/runs/L12-e7/x4}; KX=${KX:-$X/runs/L12-e7/post_k8/kx}
+BIN=${SDPA_BIN:-$X/sdpa-dd-su3/sdpa_dd_k9}
+PY=/path/to/scratch/delta_sdpb/py312/bin/python3.12
+mkdir -p $OUT; W=$OUT/$TAG.work; mkdir -p $W
+for f in body.dat-s.ddcache objective_x.txt objective_y.txt objective_x4.txt problem_exact.dat-s; do
+  [ -s $KX/$f ] || { echo "missing $KX/$f"; exit 3; }; done
+[ -s $OUT/$TAG.json ] && { echo "$TAG is already in $OUT"; exit 0; }
+$PY - "$KX" "$W" "$SPEC" <<'PY'
+import sys
+from fractions import Fraction
+from decimal import Decimal, getcontext
+getcontext().prec = 40
+kx, w, spec = sys.argv[1:]
+files = {"x2": "objective_x.txt", "K": "objective_y.txt", "x4": "objective_x4.txt"}
+def obj(p):
+    L = [l.strip() for l in open(p) if l.strip()]
+    return Fraction(L[0].split()[1]), [Fraction(x) for x in L[1].split()]
+O = {n: obj(f"{kx}/{f}") for n, f in files.items()}
+wts = [(n, Fraction(v)) for n, v in (t.split(":") for t in spec.split(","))]
+m = len(O["x2"][1])
+c = [sum(v * O[n][1][j] for n, v in wts) for j in range(m)]
+c0 = sum(v * O[n][0] for n, v in wts)
+fmt = lambda q: format(Decimal(q.numerator) / Decimal(q.denominator), ".30e")
+with open(kx + "/problem_exact.dat-s") as f:
+    head = [f.readline() for _ in range(4)]
+if int(head[1]) != m:
+    raise SystemExit("m mismatch")
+with open(w + "/head.dat-s", "w") as h:
+    h.writelines(head)
+    h.write(" ".join(fmt(x) for x in c) + "\n")
+with open(w + "/obs.txt", "w") as g:
+    g.write(f"{spec} {fmt(c0)}\n")
+    for n in ("x4", "x2", "K"):
+        g.write(n + " " + fmt(O[n][0]) + " " + " ".join(fmt(x) for x in O[n][1]) + "\n")
+PY
+[ -s $W/head.dat-s ] || { echo "head not written"; exit 3; }
+export OMP_NUM_THREADS=${THREADS:-$SLURM_CPUS_PER_TASK} OMP_PROC_BIND=true OMP_PLACES=cores SDPA_PRINT_TIME=1
+export SDPA_DATA_CACHE=$KX/body.dat-s.ddcache SDPA_DDK_PRIV_MB=${SDPA_DDK_PRIV_MB:-1024} SDPA_SOL_DUMP=$OUT/$TAG.sol
+export SDPA_EPSDASH_MAT=${SDPA_EPSDASH_MAT:-1e-30} SDPA_EPSDASH_VEC=${SDPA_EPSDASH_VEC:-1e-8}
+INIT=${INIT:-$X/runs/L12-e7/scan144/init.sol}; unset SDPA_INIT_SOL
+if [ "$INIT" != none ] && [ -s "$INIT" ]; then export SDPA_INIT_SOL=$INIT; fi
+# CKPT=1: checkpoints OUT/ckpt_<TAG>.<i> at mu <= SDPA_CKPT_MU (for a sub-hour preempt job: a TIMEOUT continues with INIT=<last>)
+if [ "${CKPT:-0}" = 1 ]; then export SDPA_CKPT=$OUT/ckpt_$TAG SDPA_CKPT_MU=${SDPA_CKPT_MU:-1e-3,1e-4,1e-5,1e-6,1e-7,1e-8,1e-9}; fi
+echo "start $(date) host $(hostname) job $SLURM_JOB_ID tag $TAG weights $SPEC export $KX bin $BIN ($(md5sum < $BIN | cut -c1-10)) threads $OMP_NUM_THREADS param $P tolerances $SDPA_EPSDASH_MAT / $SDPA_EPSDASH_VEC start ${SDPA_INIT_SOL:-cold}"
+s=$(date +%s)
+/usr/bin/time -v numactl --interleave=all $BIN -ds $W/head.dat-s -o $W/dd.out -p $P > $OUT/$TAG.log 2> $W/dd.err
+rc=$?; el=$(( $(date +%s) - s ))
+echo "sdpa exit=$rc after $el s"
+grep -E "^phase.value|Iteration =|^relative gap|^objValPrimal|^objValDual|^p.feas.error|^d.feas.error|main loop time|read time" $W/dd.out
+grep -E "Main Loop|Maximum res|Elapsed" $W/dd.err
+$PY - "$W" "$OUT" "$TAG" "$el" "$rc" <<'PY'
+import json, os, re, sys
+from decimal import Decimal, getcontext
+getcontext().prec = 40
+w, out, tag, el, rc = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5])
+t = open(w + "/dd.out").read()
+g = lambda name: re.search(name + r"\s*=\s*(\S+)", t).group(1)
+L = open(w + "/obs.txt").read().strip().split("\n")
+spec, c0 = L[0].split()[0], Decimal(L[0].split()[1])
+xs = t.split("xVec =")[1].split("}")[0].replace("{", "").replace("\n", "").split(",")
+xv = [Decimal(q) for q in xs if q.strip()]
+rec = {"tag": tag, "weights": spec, "phase": g("phase.value"), "iterations": int(g("Iteration")),
+       "relative_gap": float(g("relative gap")), "p_feas_error": float(g("p.feas.error")), "d_feas_error": float(g("d.feas.error")),
+       "objective_dual": str(c0 + Decimal(g("objValDual"))), "objective_primal": str(c0 + Decimal(g("objValPrimal"))),
+       "seconds": el, "exit": rc, "start": os.environ.get("SDPA_INIT_SOL", "cold")}
+for l in L[1:]:
+    p = l.split()
+    rec[p[0]] = str(Decimal(p[1]) + sum(Decimal(c) * v for c, v in zip(p[2:], xv)))
+open(f"{out}/{tag}.xvec", "w").write(" ".join(xs) + "\n")
+open(f"{out}/{tag}.json", "w").write(json.dumps(rec) + "\n")
+print(json.dumps(rec))
+PY
+mv $W/dd.out $OUT/$TAG.result 2>/dev/null; cp -p $W/dd.err $OUT/$TAG.times 2>/dev/null; cp -p $W/head.dat-s $OUT/$TAG.head 2>/dev/null; rm -rf $W
+echo "end $(date)"

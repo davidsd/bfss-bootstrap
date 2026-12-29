@@ -1,0 +1,31 @@
+#!/bin/bash
+#SBATCH -A ACCOUNT -p compute --nodes=1 --ntasks-per-node=1 --cpus-per-task=128 --mem=249208M -t 0:59:00
+#SBATCH -o /path/to/scratch/BFSS/su3/logs/%x_%j.out
+# rotpolish_x4_exp.sb (2026-12-09; from rotpolish_exp.sb of 2026-11-30): the L12 min-x4 solve (ddl12x4_exp.sb)
+# direction continued from an earlier solution in the block basis aligned with that solution (elim/ddrotate.c, the
+# Nesterov-Todd eigenbasis; the L11 test ddscan/rot/l11test: equilibrated condition numbers 1e16 -> 1.5).
+#   1. basis from SRC (its report: OUTDIR/basis.report)
+#   2. the 83 GB cache rotated to node-local scratch (no Lustre write), the start SRC rotated
+#   3. ddl12e_exp.sb (binary k9, MAT 1e-30 / VEC 1e-8) on the rotated cache from the rotated start, PARAM
+#      (default rot/polish25.param: epsilonStar 1e-14, at most 25 iterations)
+#   4. the solution rotated back: OUTDIR/orig/k<K>.sol + head, for ddverify4 against the ORIGINAL data (separate job)
+# usage: sbatch -J rotL12x4 rotpolish_x4_exp.sb TAG SPEC SRC OUTDIR [PARAM]   (SPEC as ddl12x4_exp.sb: "x4:1")
+set -u
+TAG=$1; SPEC=$2; SRC=$3; O=$4; X=/path/to/scratch/BFSS/su3; D=$X/ddscan
+PAR=${5:-$D/rot/polish25.param}; KX=$X/runs/L12-e7/post_k8/kx; NT=$SLURM_CPUS_PER_TASK
+[ -s $SRC ] && [ -s $KX/body.dat-s.ddcache ] && [ -s $PAR ] || { echo "missing inputs"; exit 3; }
+mkdir -p $O; LOC=/scratch/$USER/job_$SLURM_JOB_ID; RK=$LOC/kxr; mkdir -p $RK
+ln -s $KX/problem_exact.dat-s $KX/objective_x.txt $KX/objective_y.txt $KX/objective_x4.txt $RK/
+echo "start $(date) host $(hostname) job $SLURM_JOB_ID tag $TAG weights $SPEC from $SRC param $PAR ddrotate $(md5sum < $D/ddrotate | cut -c1-10); local $(df -h $LOC | tail -1)"
+export OMP_PROC_BIND=true OMP_PLACES=cores
+/usr/bin/time -f "  wall %e s, peak %M kB" $D/ddrotate basis $SRC $O/basis $NT | tee $O/basis.report
+/usr/bin/time -f "  wall %e s, peak %M kB" $D/ddrotate data $KX/body.dat-s.ddcache $O/basis $RK/body.dat-s.ddcache $NT | tail -3
+$D/ddrotate sol $SRC $O/basis $O/start_rot.sol fwd $NT || exit 4
+unset OMP_PROC_BIND OMP_PLACES
+OUT=$O KX=$RK INIT=$O/start_rot.sol bash $D/ddl12x4_exp.sb $TAG "$SPEC" $PAR
+if [ -s $O/$TAG.sol ]; then
+  mkdir -p $O/orig; $D/ddrotate sol $O/$TAG.sol $O/basis $O/orig/$TAG.sol back $NT && cp $O/$TAG.head $O/orig/
+fi
+grep -E "^ *[0-9]+ " $O/$TAG.log | tail -30
+rm -rf $LOC/kxr
+echo "end $(date)"

@@ -1,0 +1,104 @@
+# SU(N) BFSS: X, Pi in 9 x adjoint, psi in 16 x adjoint, Spin(9) x SU(N). One file for every N (N = 2 and N = 3 are
+# the required runs).
+#
+# Sources (old repository bfss_packed_bootstrap, commit 08e1623, read with git show):
+#   src/bfss_packed/models/bfss_sun.py   SU(N) BFSS in the trace calculus: letters, brackets, Q, H, G, observables, C
+#   src/bfss_packed/models/bfss_su2.py   SU(2) BFSS in the SO(3)-vector form (docs/MODEL_FORMAT.md 9.1), with K0
+#
+# Units: those of bfss_sun.py. With the planner's SU(N) basis T_A (tensor/basis.h; at N = 2 the Pauli matrices) the
+# letters are the matrices X = X_A T_A, Pi = Pi_A T_A, psi = psi_A T_A. At N = 2 their components are those of
+# bfss_su2.py as X_A = X_a, Pi_A = Pi_a / 2, psi_A = psi_a (bfss_sun.py: X = sqrt2 M_X, Pi = M_Pi / sqrt2,
+# psi = sqrt2 M_psi with M = M_a sigma_a / sqrt2). The brackets X Pi = 1 and psi psi = 2, contracted with the trace
+# form, are bfss_sun.py's [X_ij, Pi_kl] = d_il d_jk - d_ij d_kl / N and {psi_ij, psi_kl} = 2 (same).
+#
+# Conventions that differ from the old files:
+#   - G[a] are the contravariant components of bfss_sun.py's matrix G (Dual[a], docs/MODEL_FORMAT.md 10.7), so
+#     X[K, a] G[a] = Tr(X^K G). The old code ordered X before Pi in both terms of [X^J, Pi^J]; here the second term is
+#     ordered Pi X. The two differ by (N - 1/N) Tr(Dual[a]) = 0.
+#   - At N = 2, bfss_su2.py's G_a (with eps-hat = i eps) equals G[a] here, component by component.
+#   - p and x4 are not in bfss_sun.py. They are written so that at N = 2 they equal bfss_su2.py's
+#     p = <Pi.Pi>/(d N^2) and x4 = d^-2 <tr x^I x^I x^J x^J> (tr = Tr/N, x = M/sqrt N in bfss_su2.py's units).
+#   - The valley data of the old files (ValleySpec) are not carried; the old default valley_rows = "warn" changes no
+#     row.
+#
+# Symmetries:
+#   - marked old (docs/MODEL_FORMAT.md 10.12), besides the Spin(9) and gauge factors and fermion parity:
+#       gradings solve: the old ProblemSpec.gradings default is "auto" at finite N, gradings solved over GF(2)
+#         (config.py lines 321-323, modes.py lines 9-11); the bfss presets do not change it;
+#       K0: the old reality rule, reality=True (bfss_su2.py line 209; bfss_sun.py line 189), is exactly K0 invariance
+#         plus Hermiticity (docs/design/DISCRETE_SYMMETRIES.md line 13 and "Why the engine rule equals K0", line 23).
+#         bfss_su2.py defines K0 itself (line 73, K0_REALITY) but leaves it unattached, so the old engine applied it
+#         only through the reality rule. That bfss_sun.py's reality rule at N = 3 is the same K0 is unchecked;
+#   - not old: C. bfss_sun.py declares and certifies it (line 189), but the old SU(3) build had no C-sector block split
+#     (docs/DESIGN.md 5.6); at N = 2, C is a gauge rotation.
+#
+# Checked by hand against the sources (no program run; the check step verifies them later):
+#   - every term of Q, H, G and the closure is bfss_sun.py's, term by term and with its letter order;
+#   - at N = 2, with Tr(s_a s_b) = 2 d_ab, Tr(s_a s_b s_c) = 2 i eps_abc and
+#     Tr(s_a s_b s_c s_d) = 2 (d_ab d_cd - d_ac d_bd + d_ad d_bc): Q, H and the closure equal bfss_su2.py's
+#     (-2 Gamma^K X^K_a G_a there is -Gamma^K Tr(X^K G) here), and so do x2, p, kinetic_per_component and x4
+#     (1/36, 1/36, -1/72, 1/1296 in bfss_su2.py's components);
+#   - K0 (conjugation, X -> -X, Pi -> -Pi) and C (L -> -L^T) map H to H, Q to -Q and Q respectively, and G into the
+#     span of G, for every N: both reverse the matrix order of each trace, and the fermion reordering this needs gives
+#     only Gamma^I traces, which vanish.
+model bfss
+
+parameter N : integer
+
+group spin  : Spin(9) role=global
+group gauge : SU(N)   role=gauge
+rep V = spin.vector
+rep S = spin.spinor                       # real, 16 components
+rep A = gauge.adjoint
+
+letter X   : boson   real rep=(V, A) weight=2 dagger=+1
+letter Pi  : boson   real rep=(V, A) weight=4 dagger=-1
+letter psi : fermion real rep=(S, A) weight=3 dagger=+1
+
+bracket X Pi = 1
+bracket Pi X = -1
+bracket psi psi = 2
+
+operator Q[al: S] odd antihermitian = - Gamma[I](al, be) Tr(Pi[I] psi[be])
+    + 1/4 GammaAS[I, J](al, be) Tr(X[I] X[J] psi[be])
+
+operator H even hermitian = - Tr(Pi[I] Pi[I])
+    - 1/16 Tr(X[I] X[J] X[I] X[J])
+    + 1/16 Tr(X[I] X[I] X[J] X[J])
+    - 1/8 Gamma[I](al, be) Tr(psi[al] X[I] psi[be])
+    + 1/8 Gamma[I](al, be) Tr(psi[al] psi[be] X[I])
+
+operator G[a: A] even hermitian = Tr([X[J], Pi[J]] Dual[a])
+    - 1/2 Tr(psi[ga] psi[ga] Dual[a])
+
+# The Spin(9) generators: [Jrot[I, K], X[L]] = delta[I, L] X[K] - delta[K, L] X[I] and [Jrot[I, K], psi] = 1/2 GammaAS[I, K] psi
+# with the brackets above (the old engine's global_one_sided rows, licensed by `support singlet`).
+operator Jrot[I: V, K: V] even antihermitian = Tr(X[I] Pi[K]) - Tr(X[K] Pi[I])
+    - 1/8 GammaAS[I, K](al, be) Tr(psi[al] psi[be])
+
+hamiltonian H
+supercharges Q
+gauge_generators G
+global_generators Jrot
+
+closure {Q[al], Q[be]} = -2 delta[al, be] H - Gamma[K](al, be) X[K, a] G[a]
+closure [Jrot[I, K], Q[al]] = 1/2 GammaAS[I, K](al, be) Q[be]
+
+symmetry fermion_parity
+symmetry gradings solve old
+symmetry antiunitary K0 old { X: -1 * delta(V), Pi: -1 * delta(V), psi: +1 * identity(S) }
+symmetry charge_conjugation { X: -transpose, Pi: -transpose, psi: -transpose }
+
+observable x2 = 1/(18 N^2) Tr(X[I] X[I])                       # bfss_sun.py: Tr(X^I X^I)/(2 d N^2), d = 9
+observable p = 2/(9 N^2) Tr(Pi[I] Pi[I])                       # bfss_su2.py at N = 2: Pi.Pi/36
+observable kinetic_per_component = - 1/(9 N^2) Tr(Pi[I] Pi[I])  # bfss_sun.py: -Tr(Pi^I Pi^I)/(d N^2)
+observable x4 = 1/(324 N^3) Tr(X[I] X[I] X[J] X[J])            # bfss_su2.py at N = 2: (X.X)^2/1296
+observable x8 = 1/(104976 N^5) Tr(X[I] X[I] X[J] X[J] X[K] X[K] X[L] X[L])  # the old SU(2) L11-L13 scans (2026-10-05): Tr((X.X)^4)/(16 d^4 N^5), x_2k = Tr((X.X)^k)/(d^k N (2N)^k)
+observable energy = H
+
+state vacuum {
+  gauge singlet
+  support singlet
+  preserved Q
+  energy zero
+}

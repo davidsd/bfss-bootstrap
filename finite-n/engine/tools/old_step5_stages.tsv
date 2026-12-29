@@ -1,0 +1,28 @@
+# Old step 5 by stage (catalog = our units, quotient, gram), the fastest FRESH old build per stage, from the export's raw
+# build outputs (stages_s of each build JSON, ~/Documents/mqm_bootstrap_data/export/<dir>/...; warm and store-loaded
+# runs excluded: a gram below 0.5 s at L11+ or a catalog read from a store) and the old Gram note
+# (notes/old_gram_algorithm_2026-10-06.md). workers = old's BFSS_WORKERS for that run. "-" = no fresh record.
+# model	settings	level	workers	catalog	quotient	gram	source
+bfss	N=2	4	1	0.313	0.0001	0.036	export/bfss_su2/timing_run1_discarded (08e1623, w1; min over both timing runs)
+bfss	N=2	5	1	0.338	0.0001	0.039	export/bfss_su2/timing_run1_discarded
+bfss	N=2	6	1	0.465	0.0088	0.094	export/bfss_su2/timing_run1_discarded
+bfss	N=2	7	1	0.572	0.0099	0.088	export/bfss_su2/timing
+bfss	N=2	8	1	1.001	0.0289	0.400	export/bfss_su2/timing
+bfss	N=2	9	1	2.081	0.0483	0.549	export/resurvey_bfss_su2/survey
+bfss	N=2	10	4	5.633	0.178	4.118	export/bfss_su2_L10/build_L10_w4t2 (catalog, quotient); gram 0a31503 w4 (old Gram note)
+bfss	N=2	11	4	15.910	2.081	7.678	export/bfss_su2_L10/build_L11_cleanup_w4t1; gram 0a31503 w4 (old Gram note)
+bfss	N=2	12	4	93.767	4.106	75.894	export/bfss_su2_L10/build_L12_sun_r2 (SU(N) path, w4; its gram 77.577); gram 75.894 = build_L12_fresh_r1 (run_L12_fresh.sh w6), the faster one kept against our 4 threads
+bfss	N=2	13	2	278.423	19.751	278.885	export/bfss_su2_L10/build_L13_sun_r8 (SU(N) path; run_L13_r6.sh BFSS_WORKERS=2, checked 2026-10-07)
+bfss	N=3	4	1	0.315	0.0001	0.282	export/bfss_su3/survey/warmup/wt_symqm_w1t1_L4 (b83c756, w1)
+bfss	N=3	5	1	0.402	0.0002	0.281	export/bfss_su3/old_w1 (partial)
+bfss	N=3	6	1	0.632	0.0107	0.565	export/bfss_su3/old_w1 (partial)
+bfss	N=3	7	1	0.814	0.0130	0.600	export/bfss_su3/old_w1 (partial)
+bfss	N=3	8	4	2.855	0.0708	1.701	export/bfss_su3/timing (43d70a9, w4)
+bfss	N=3	9	4	4.093	0.1003	2.404	export/bfss_su3/survey (08e1623, w4)
+bfss	N=3	10	4	57.9	1.86	39.9	ledger sun.build.l10_fresh_from_scratch (43d70a9, w4, FRESH): catalog 58.2 (re-measured fresh 57.9-59.9), quotient 1.86, gram 39.9; the warm re-measurement 26.0-27.6 is not the bar (fresh vs fresh)
+bfss_deformed	N=2,theta=0	4	1	0.358	-	0.030	export/bfss_deformed_su2/timing (03819f9, w1; no quotient stage)
+bfss_deformed	N=2,theta=0	5	1	0.388	-	0.281	export/bfss_deformed_su2/timing
+bfss_deformed	N=2,theta=0	6	1	0.532	-	11.675	export/bfss_deformed_su2/timing
+bfss_deformed	N=2,theta=0	7	1	0.686	-	15.298	export/bfss_deformed_su2/timing_7e816ed_L7 (catalog), timing (gram)
+ym	N=2,d=3	4	1	0.0457	0.00005	0.0069	export/ym_su2/timing (08e1623, w1)
+ym	N=2,d=3	6	1	0.0669	0.0034	0.2609	export/ym_su2/timing

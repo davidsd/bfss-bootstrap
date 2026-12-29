@@ -1,0 +1,45 @@
+#!/bin/bash
+#SBATCH -J su4rlis2
+#SBATCH -A ACCOUNT
+#SBATCH -p large-shared
+#SBATCH --nodes=1 --ntasks=1 -c 16 --mem=200G
+#SBATCH -t 01:00:00
+#SBATCH -o /path/to/scratch/BFSS/su4/runs/L12-rows/rlist-%j.out
+# su4rowslist2.sb (2026-12-07): sizing the L12 rows stage, nothing computed. Engine n53 (= n52 + rows
+# switches: under MQM_ROWS_LIST_SPACES no sector pivot basis is built; v1 56302398 spent 2:55 h and 348 GB in them and
+# never listed). n53's item-cache folder is an alias of the n48 folder (written here if missing). The keys read
+# from the n48 item-cache folder exactly as su4kcheck1.sb (PASS 56302318), then the rows step's MQM_ROWS_LIST_SPACES=1:
+# every multiplier space (generator, content, count, ready from the keys / TO CERTIFY) and the row-job count, and the
+# process stops (a runtime_error "listed, stopping": exit 1 is expected). Writes nothing in the item cache but the alias.
+set -u; ulimit -c 0
+module purge; module load slurm cpu/0.21.2a gcc/13.3.0/t46rsdv
+W=$HOME/su4bfss; D=/path/to/scratch/BFSS/su4; BIN=$D/bin/gram_bench.n53; IC=$D/item_cache_L12
+WANT=4a1349b9872b79765fa81ed9a13d5929562e44000052ccf9ec29f89261562eda
+R=$D/runs/L12-rows/rlist2-${SLURM_JOB_ID}; mkdir -p $R; cd $R
+export LD_LIBRARY_PATH=$W/deps/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH} LANG=C MQM_PROGRESS=1
+MF="X:7,psi:2=pivots;Pi:1,X:1,psi:6=pivots;Pi:1,X:4,psi:4=pivots;Pi:1,X:7,psi:2=pivots;Pi:2,X:2,psi:4=pivots;Pi:2,X:5,psi:2=pivots;Pi:3,X:3,psi:2=pivots;Pi:3,psi:4=pivots;Pi:4,X:1,psi:2=pivots;X:3,psi:6=pivots;X:6,psi:4=pivots;X:9,psi:2=pivots;psi:8=pivots"
+echo "start $(date) host $(hostname) job $SLURM_JOB_ID binary $(md5sum < $BIN | cut -c1-12) dir $R"
+PR=$R/digest_probe; mkdir -p $PR; MQM_ITEM_CACHE=$PR MQM_STOP_AFTER=keys $BIN bfss N=4 2 1 vacuum > /dev/null 2>&1
+DG=$(ls $PR | grep -E '^[0-9a-f]{64}$' | head -1); rm -rf $PR
+echo "engine digest $DG"; [ -n "$DG" ] || { echo "FAIL: no engine digest"; exit 5; }
+if [ "$DG" != "$WANT" ]; then
+  A=$IC/$DG.alias
+  if [ -e $A ]; then [ "$(cat $A)" = "$WANT" ] || { echo "FAIL: $A points elsewhere: $(cat $A)"; exit 5; }
+  else echo $WANT > $A.tmp.$$ && mv -n $A.tmp.$$ $A; fi
+  [ -d $IC/$DG ] && { echo "FAIL: a folder $IC/$DG exists beside the alias"; exit 5; }
+  echo "alias $A -> $(cat $A)"
+fi
+DG=$WANT
+N0=$(ls $IC/$DG | wc -l); echo "item cache $IC/$DG: $N0 files"
+( while :; do P=$(pgrep -u $USER -x gram_bench.n53 | head -1); [ -n "$P" ] && echo "$(date +%T) rss $(awk '/VmRSS/{printf "%.2f GB", $2/1048576}' /proc/$P/status 2>/dev/null)" >> $R/rss.log; sleep 30; done ) &
+MON=$!
+env MQM_ITEM_CACHE=$IC MQM_KEYS_METHOD_FOR="$MF" MQM_ROWS_LIST_SPACES=1 OMP_NUM_THREADS=16 MQM_SYM_THREADS=16 MQM_FLINT_THREADS=16 \
+  timeout -s TERM 3000 /usr/bin/time -v $BIN bfss N=4 12 16 vacuum > $R/rows.out 2> $R/rows.err
+rc=$?; kill $MON 2>/dev/null
+echo "exit=$rc $(date) (1 expected: listed, stopping)"
+grep -E "^rows: space " $R/rows.err > $R/spaces.txt
+echo "keys cached: $(grep -c ', cached, ' $R/rows.err) of 48"
+grep -E "^rows: [0-9]+ spaces|^rows: MQM_ROWS|^rows: [0-9]+ sectors|listed, stopping|what\(\)|Maximum res|Elapsed" $R/rows.err | cut -c1-200
+awk '{for(i=1;i<=NF;i++) if($i=="multipliers,") n=$(i-1); if($0 ~ /TO CERTIFY/){c++; m+=n} else {r++; q+=n}} END{print "to certify: " c " spaces, " m " multipliers; ready: " r " spaces, " q " multipliers"}' $R/spaces.txt
+echo "largest to certify:"; grep "TO CERTIFY" $R/spaces.txt | awk '{for(i=1;i<=NF;i++) if($i=="multipliers,") print $(i-1), $0}' | sort -rn | head -12 | cut -d' ' -f2- | cut -c1-160
+N1=$(ls $IC/$DG | wc -l); echo "item cache files after: $N1 (before $N0)"

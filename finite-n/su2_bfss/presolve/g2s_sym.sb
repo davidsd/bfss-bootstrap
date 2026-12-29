@@ -1,0 +1,40 @@
+#!/bin/bash
+#SBATCH -N 1 -n 1
+#SBATCH -o /path/to/scratch/BFSS/su2/logs/%x_%j.out
+# SU(2) runs 2026-11-28: a projected Gram payload to an island without the engine's solve step:
+#   gram2sdpa.py (GRAM + ELIM -> SDPA sparse, the unit relation eliminated) -> numpresolve.py -> [SDPA-DD on both edges]
+# usage: sbatch -J name -p sharedq -c 8 --mem=16000M -t 04:00:00 g2s_sym.sb GRAM ELIM OUT [nosolve]
+#   OUT/src (the export), OUT/red (the presolved min/ and max/), their logs. x2 = key 1 / 36.
+ulimit -c 0
+source /etc/profile.d/modules.sh; module load anaconda3
+set -u
+W=$HOME/su2bfss/presolve; G=$1; E=$2; OUT=$3; SOLVE=${4:-solve}
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+P=${SLURM_CPUS_PER_TASK:-$(nproc)}
+mkdir -p $OUT
+echo "start $(date) host $(hostname) cpus $P gram $G ($(du -h $G | cut -f1)) elim $E out $OUT"
+if [ ! -s $OUT/src/problem_exact.dat-s ]; then
+  /usr/bin/time -v python3 $W/gram2sdpa.py $G $E $OUT/src --obs-key 1 --obs-scale 1/36 --procs $P ${G2S_EXTRA:-} 2> $OUT/export.time; rc=$?
+  echo "export exit=$rc"; grep -E "Elapsed|Maximum res|Traceback|Error" $OUT/export.time | head -5; [ $rc != 0 ] && { tail -20 $OUT/export.time; exit 3; }
+fi
+head -c 400 $OUT/src/problem_exact.dat-s | head -3 | cut -c1-160; cat $OUT/src/objective_constant.txt | cut -c1-80
+if [ ! -s $OUT/red/min/problem_exact.dat-s ]; then
+  /usr/bin/time -v python3 $W/numpresolve.py $OUT/src/problem_exact.dat-s $OUT/red --procs $P 2> $OUT/presolve.time; rc=$?
+  echo "presolve exit=$rc"; grep -E "Elapsed|Maximum res|Traceback|Error" $OUT/presolve.time | head -5; [ $rc != 0 ] && [ $rc != 4 ] && { tail -20 $OUT/presolve.time; exit 4; }
+fi
+tail -25 $OUT/red/presolve.log | cut -c1-200
+[ "$SOLVE" = nosolve ] && { echo "end $(date) (no solve)"; exit 0; }
+export OMP_NUM_THREADS=$P
+for s in min max; do bash $W/sdpadd_sym.sb $OUT/red/$s 2>&1 | grep -E "phase|objVal|c0|bound|Elapsed|exit" | cut -c1-120; done
+python3 - $OUT/red <<'PY'
+import sys, re
+out = {}
+for s in ("min", "max"):
+    d = sys.argv[1] + "/" + s
+    c0 = float(open(d + "/objective_constant.txt").read().split()[1])
+    t = open(d + "/dd.out").read()
+    v = float(re.search(r"objValDual\s*=\s*(\S+)", t).group(1)); ph = re.search(r"phase.value\s*=\s*(\S+)", t).group(1)
+    out[s] = (c0 + v if s == "min" else c0 - v, ph)
+print("x2 in [%.12f, %.12f]  (%s, %s)" % (out["min"][0], out["max"][0], out["min"][1], out["max"][1]))
+PY
+echo "end $(date)"

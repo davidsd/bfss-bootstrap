@@ -1,0 +1,41 @@
+#!/bin/bash
+#SBATCH -A ACCOUNT -p compute --nodes=1 --ntasks-per-node=1 --cpus-per-task=128 --mem=249208M -t 10:00:00
+#SBATCH -J su3K9
+#SBATCH -o /path/to/scratch/BFSS/su3/logs/%x_%j.out
+# su3kfr2j_exp.sb (2026-11-29): SU(3) L12, the recession staircase continued below 2g = 14 with kfr2 v19
+# (folder kfr2v19: libkhp, the probes on supports beyond --exact-support with a basis to 1024 bits and one exact
+# direction). The v18 run (post_k8) stopped there: its probe at 2g >= 12 (49-dim on 15,643 keys) was decided on a
+# float64 basis without a singular gap, the grades below were skipped as the same subspace, 2g >= 0 by --num-max-vars.
+# Inputs (hard links made by the submitter, post_k8 keeps its own files): post_k9/kfr_state.pkl (v18's final state,
+# 86 GB), post_k9/kfr_erows.pkl, post_k9/nullmodp_<digest>.out; prep_final3/sdp_x2max.bin; cache/rows_*.bin.
+# Output: post_k9/ (kfr.log, kfr2.stdout, the state after each direction: results until the L12 island is drawn;
+# probe*.dat-s: scratch). One process, 64 threads on one package (threads never cross a socket), the node's memory.
+# KFR_ARGS: more kfr2 arguments.
+set -uo pipefail
+ulimit -c 0
+X=/path/to/scratch/BFSS/su3; R=$X/runs/L12-e7; O=$R/post_k9; K2=$X/kfr2v19; PK=${PK:-auto}
+PY=/path/to/scratch/delta_sdpb/py312/bin/python3.12
+SDP=$R/prep_final3/sdp_x2max.bin; ROWS=$R/cache/rows_89bacd57ca225221_6f07fbba009dbea2_97cea4af7672c743.bin
+[ -s $O/kfr_state.pkl ] && [ -s $O/kfr_erows.pkl ] && [ -s $K2/libkhp.so ] || { echo "missing inputs"; exit 3; }
+# one run in this folder at a time (the job is queued in two partitions; the submitter cancels the other when one starts)
+mkdir $O/run.lock 2>/dev/null || { echo "another run holds $O/run.lock: not starting"; exit 5; }
+trap 'rmdir $O/run.lock 2>/dev/null' EXIT
+A=$(grep Cpus_allowed_list /proc/self/status | cut -f2)
+# PK=auto: the package holding most of this job's cores
+if [ "$PK" = auto ]; then PK=$(lscpu -p=CPU,SOCKET | grep -v '^#' | awk -F, -v a="$A" '
+  BEGIN{n=split(a,r,","); for(i=1;i<=n;i++){m=split(r[i],b,"-"); lo=b[1]; hi=(m==2?b[2]:b[1]); for(c=lo;c<=hi;c++) ok[c]=1}}
+  ($1 in ok){k[$2]++} END{best=-1; top=0; for(s in k) if(k[s]>top){top=k[s]; best=s} print best+0}'); fi
+read -r LIST N < <(lscpu -p=CPU,SOCKET | grep -v '^#' | awk -F, -v a="$A" -v pk=$PK '
+  BEGIN{n=split(a,r,","); for(i=1;i<=n;i++){m=split(r[i],b,"-"); lo=b[1]; hi=(m==2?b[2]:b[1]); for(c=lo;c<=hi;c++) ok[c]=1}}
+  ($1 in ok) && $2==pk {l=(l==""?$1:l","$1); k++} END{print l, k+0}')
+TH=$N
+echo "start $(date) host $(hostname) job $SLURM_JOB_ID; package $PK: $TH cores; kfr2 $(md5sum < $K2/kfr2.py | cut -c1-12) libkhp $(md5sum < $K2/libkhp.so | cut -c1-12); state $(ls -la --time-style=+%F_%T $O/kfr_state.pkl | awk '{print $5, $6}'); cached: $(ls $O | grep nullmodp_ | tr '\n' ' ')"
+[ "$TH" -ge 16 ] || { echo "refusing: only $TH cores in package $PK"; exit 64; }
+export OMP_NUM_THREADS=$TH OPENBLAS_NUM_THREADS=$TH PYTHONPATH=$K2 MALLOC_ARENA_MAX=4
+numactl --physcpubind=$LIST /usr/bin/time -v $PY $K2/kfr2.py $SDP $ROWS $O --entries $O/ent --kimg $K2/libkimg.so \
+  --kflint $K2/libkflint.so --khp $K2/libkhp.so --nullmodp $K2/nullmodp --sdpa $HOME/.local/bin/sdpa_dd --threads $TH \
+  --save-every 1800 --timing --resume ${KFR_ARGS:-} >> $O/kfr2.stdout 2>> $O/kfr2.time
+echo "kfr2 exit=$? $(date)"
+grep -E "done:|NOT DECIDED|every probe|WARNING|NOTE" $O/kfr.log | tail -8
+grep -hE "Elapsed|Maximum res" $O/kfr2.time | tail -2
+echo "end $(date)"

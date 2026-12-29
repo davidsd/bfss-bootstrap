@@ -1,0 +1,7 @@
+# k12_var_v1 (2026-12-04): X:3,psi:6 under three settings of the stalled-round points, side by side on 32 threads each,
+# and X:9,psi:2 (never run: its rate and memory, for job 1551). None can finish in the job.
+# ND VLIM_GB LABEL SETTINGS
+2 64 X:3,psi:6 -
+2 64 X:3,psi:6 MQM_STALL_POINTS=4
+2 64 X:3,psi:6 MQM_NO_POINTS=1
+2 64 X:9,psi:2 -

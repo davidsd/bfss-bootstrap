@@ -1,0 +1,58 @@
+#!/bin/bash
+#SBATCH -N 1 --exclusive
+#SBATCH -o /path/to/scratch/BFSS/su2/logs/%x_%j.out
+# SU(2) runs, 2026-11-24: islands of SU(2) BFSS for the paper's figures (model bfss with the paper's observables:
+# ~/su2bfss/models_obs, read through MQM_MODELS_DIR_OVERRIDE; the plan and the caches are those of bfss).
+# usage: sbatch -J name -p amdq --mem=..G -t .. scan_sym.sb LEVEL MODE "OBS ..." [ANGLES]
+#   R (default runs/fig/L<LEVEL>) holds the stage caches, elim.bin and gram_proj.bin, computed by the first run and
+#   reused (ROWS_FILE: the rows payload instead of the rows stage; R may be given, e.g. a level's production folder).
+#   MODE minmax: min and max of each OBS (R/minmax.tsv: obs, sense, phase, bound)
+#   MODE scan:   support scan of (x2, OBS) for each OBS: ANGLES uniform directions (default 32), WORKERS solver processes
+#                at a time, REFINE (default "3,0.002,0.03") refinement rounds, scales from R/minmax.tsv when there
+#                (else SCALES_<OBS> or 1,1), BOX_<OBS>=x0,x1,y0,y1 the refinement window; every direction's JSON line in
+#                R/scan_x2_<OBS>.jsonl (directions already there are not solved again)
+#   SOLVER: an SDPA-compatible binary (default the static SDPA-DD); its threads = TH / WORKERS
+set -uo pipefail
+W=$HOME/su2bfss; D=/path/to/scratch/BFSS/su2; L=$1; MODE=$2; LIST=$3; ANG=${4:-32}
+R=${R:-$D/runs/fig/L$L}; BIN=${BIN:-$W/bin/gram_bench.s12}; SOLVER=${SOLVER:-$W/bin/sdpa_dd}
+CORES=$(lscpu -p=CORE,SOCKET | grep -v '^#' | sort -u | wc -l); TH=${TH:-$CORES}; WK=${WORKERS:-8}
+mkdir -p $R/cache $R/item $R/log
+export LD_LIBRARY_PATH=$W/deps/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH} LANG=C MQM_PROGRESS=1 MQM_SYM_THREADS=$TH OMP_NUM_THREADS=$TH
+export MQM_MODELS_DIR_OVERRIDE=${MODELS:-$W/models_obs} MQM_STAGE_CACHE=$R/cache MQM_ITEM_CACHE=$R/item MQM_FLINT_THREADS=$TH
+export MQM_GRAM_STEP=1 MQM_GRAM_PROJECT=1 MQM_GRAM_NULLFREE=gjqh MQM_ROWS_ACCEPT_PARTIAL=${PARTIAL:-0.01}
+export MQM_GRAM_CACHE_BOUND=${MQM_GRAM_CACHE_BOUND:-16777216} MQM_OPEN_CACHE_ENTRIES=${MQM_OPEN_CACHE_ENTRIES:-268435456}
+export MQM_SOLVE=1 MQM_SOLVE_BINARY=$SOLVER MQM_SOLVE_PROBE_BINARY=$W/bin/sdpa_dd
+[ -n "${ROWS_FILE:-}" ] && export MQM_LOAD_ROWS=$ROWS_FILE
+[ -n "${EXTRA:-}" ] && export $EXTRA
+echo "start $(date) host $(hostname) level $L mode $MODE [$LIST] angles $ANG threads $TH workers $WK binary $(md5sum < $BIN | cut -c1-12) solver $SOLVER dir $R job ${SLURM_JOB_ID:-none}"
+gram() { if [ -f $R/gram_proj.bin ]; then echo "MQM_LOAD_GRAM=$R/gram_proj.bin"; else echo "MQM_SAVE_GRAM=$R/gram_proj.bin"; fi; }
+elim() { if [ -f $R/elim.bin ]; then echo "MQM_LOAD_ELIM=$R/elim.bin"; else echo "MQM_SAVE_ELIM=$R/elim.bin"; fi; }
+scales() {  # the island's widths from minmax.tsv (x2 and the observable bounded both ways), else SCALES_<obs>, else 1,1
+  local o=$1 v w=""; v=SCALES_$o
+  [ -f $R/minmax.tsv ] && w=$(awk -v o=$o '$3=="pdOPT"{b[$1" "$2]=$4} END{if (("x2 max" in b) && ("x2 min" in b) && ((o" max") in b) && ((o" min") in b)) {wx=b["x2 max"]-b["x2 min"]; wy=b[o" max"]-b[o" min"]; if (wx>1e-12 && wy>1e-12) printf "%.6g,%.6g", wx, wy}}' $R/minmax.tsv)
+  if [ -n "$w" ]; then echo "$w"; elif [ -n "${!v:-}" ]; then echo "${!v}"; else echo 1,1; fi
+}
+case $MODE in
+minmax)
+  for o in $LIST; do for s in min max; do
+    T=${o}_$s; mkdir -p $R/solve_$T
+    env $(gram) $(elim) MQM_PREPARE=$o:$s MQM_SOLVE_DIR=$R/solve_$T /usr/bin/time -v $BIN bfss N=2 $L $TH vacuum > $R/log/$T.out 2> $R/log/$T.err
+    rc=$?; line=$(grep -h "^solve:" $R/log/$T.out | head -1)
+    ph=$(echo "$line" | sed -E 's/^solve: [a-z_]+ \(([A-Za-z]+)\).*/\1/'); bd=$(echo "$line" | sed -E 's/.*bound ([-+0-9.eE]+);.*/\1/')
+    [ "$rc" = 0 ] || ph="exit$rc"
+    sed -i "/^$o $s /d" $R/minmax.tsv 2>/dev/null; echo "$o $s $ph $bd" >> $R/minmax.tsv
+    echo "$o $s: $ph $bd ($(grep -h 'Elapsed' $R/log/$T.err | sed 's/.*: //'))"
+    grep -hE "what\(\)" $R/log/$T.err | head -2
+  done; done ;;
+scan)
+  for o in $LIST; do
+    sc=$(scales $o); bx=BOX_$o; X=""; [ -n "${!bx:-}" ] && X="MQM_SCAN_REFINE_BOX=${!bx}"
+    mkdir -p $R/scan_$o
+    env $(gram) $(elim) $X MQM_PREPARE=x2:max MQM_SOLVE_DIR=$R/scan_$o MQM_SCAN=x2,$o,$ANG,$WK MQM_SCAN_SCALES=$sc \
+      MQM_SCAN_REFINE=${REFINE:-3,0.002,0.03} MQM_SCAN_CACHE=$R/scan_x2_$o.jsonl /usr/bin/time -v $BIN bfss N=2 $L $TH vacuum > $R/log/scan_$o.out 2> $R/log/scan_$o.err
+    echo "== scan x2,$o (scales $sc) exit=$? $(date)"; grep -h "^scan " $R/log/scan_$o.out | cut -c1-200; grep -hE "what\(\)|Elapsed" $R/log/scan_$o.err | head -3
+    echo "   $(wc -l < $R/scan_x2_$o.jsonl) directions in $R/scan_x2_$o.jsonl"
+  done ;;
+*) echo "unknown mode $MODE"; exit 2 ;;
+esac
+echo "end $(date)"

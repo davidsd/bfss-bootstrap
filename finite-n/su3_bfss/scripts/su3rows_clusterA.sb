@@ -1,0 +1,84 @@
+#!/bin/bash
+#SBATCH -A ACCOUNT --nodes=1 --ntasks-per-node=1
+#SBATCH -o /path/to/scratch/BFSS/su3/logs/%x_%j.out
+# 2026-11-25: the SU(3) rows stage at LEVEL split over nodes (engine e9+: MQM_ROWS_FILL). Any number of
+# these jobs, each one node, share the item cache on Lustre: every node runs one fill process per CPU package (64
+# threads, numactl --cpunodebind, memory not bound), pass after pass, each pass taking the multiplier spaces and row
+# jobs no one has written or claimed (claims: <item>.claim with host, pid, Slurm job). Before a pass, claims of Slurm
+# jobs no longer running (or of this job's dead processes) are removed. A pass that finds nothing open anywhere ends the
+# fill; the first node to see that (an O_EXCL R/final.claim) runs the stage once more in the normal mode, which reads
+# every item and writes the rows payload to R/cache (selection and exact rounds there). A node with nothing to take
+# while others still hold claims retries every 2 min and leaves after IDLE_MAX passes of that (default 15).
+# 2026-11-25 16:45: BIN e11 (the sector read's inverses threaded), MQM_FLINT_THREADS = the process threads (FLINT's products
+# in the grid certification were on one thread without it: 2 of 128 cores busy).
+# usage: sbatch -J su3R<L> -p compute -c 128 --mem=240G -t HH:MM:SS su3rows_clusterA.sb LEVEL TAG   (R = runs/L<L>-<TAG>)
+set -uo pipefail
+module purge; module load slurm cpu/0.21.2a gcc/13.3.0/t46rsdv
+W=$HOME/su3bfss; D=/path/to/scratch/BFSS/su3; L=$1; TAG=$2
+BIN=${BIN:-$W/bin/gram_bench.e11}; R=$D/runs/L$L-$TAG; mkdir -p $R/cache $R/fill $D/item_cache
+export LD_LIBRARY_PATH=$W/deps/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH} LANG=C MQM_PROGRESS=1 MQM_KEYS_PHASES=1
+J=${SLURM_JOB_ID:-x}; H=$(hostname)
+echo "start $(date) host $H job $J level $L tag $TAG binary $(md5sum < $BIN | cut -c1-12) dir $R"
+lscpu | grep -E "^Model name|^Socket|^NUMA node\(s\)"
+# this binary's item-cache folder (engine digest), the relayed key sectors copied in
+PR=$D/digest_probe/$J; mkdir -p $PR; MQM_ITEM_CACHE=$PR MQM_STOP_AFTER=keys $BIN bfss N=3 2 1 vacuum > /dev/null 2>&1
+DG=$(ls $PR | head -1); rm -rf $PR; [ -n "$DG" ] || { echo "no engine digest from $BIN"; exit 5; }
+# a speed-only build sent to an earlier build's folder (item_cache.h: <digest>.alias), as the binary itself does
+[ -f $D/item_cache/$DG.alias ] && { echo "engine digest $DG -> alias $(cat $D/item_cache/$DG.alias)"; DG=$(cat $D/item_cache/$DG.alias); }
+IC=$D/item_cache/$DG; mkdir -p $IC; [ -d $D/keys_relay/L$L ] && cp -n $D/keys_relay/L$L/keys_*.bin $IC/ 2>/dev/null
+# items of earlier builds' folders (SEED_DIGESTS; item names depend on the content, not the build): the m11/e8 folder holds
+# the L12 keys and the contexts certified on workstation B 2026-11-25
+for sd in ${SEED_DIGESTS:-867177bd09ef8414d15d9fdc93a850171d037be36399d757c75c09ea8b98069a}; do
+  [ "$sd" != "$DG" ] && [ -d $D/item_cache/$sd ] && find $D/item_cache/$sd -maxdepth 1 -type f ! -name '*.claim' ! -name '*.tmp*' -exec cp -n {} $IC/ \;
+done
+export MQM_ITEM_CACHE=$D/item_cache MQM_STAGE_CACHE=$R/cache MQM_MAX_DRAWS_FACTOR=400 MQM_ROWS_ACCEPT_PARTIAL=${ROWS_PARTIAL:-0.01}
+echo "engine digest $DG: $(ls $IC | grep -c '^keys_.*bin$') key sectors, $(ls $IC | grep -c '^space_') spaces, $(ls $IC | grep -c '^rowsjob_') row jobs cached"
+# the keys payload in R/cache, once (a lock: several nodes start together)
+( flock 9; ls $R/cache/keys_*.bin > /dev/null 2>&1 || { MQM_SYM_THREADS=16 OMP_NUM_THREADS=16 MQM_STOP_AFTER=keys $BIN bfss N=3 $L 16 vacuum > $R/fill/keys_$J.out 2> $R/fill/keys_$J.err; echo "keys payload: exit $? $(grep -h STOP_AFTER $R/fill/keys_$J.err)"; } ) 9> $R/keys.lock
+ls $R/cache/keys_*.bin > /dev/null 2>&1 || { echo "no keys payload"; exit 6; }
+pkg_nodes() { lscpu -p=SOCKET,NODE | grep -v '^#' | awk -F, -v s=$1 '$1==s{print $2}' | sort -un | paste -sd, ; }
+NP=$(lscpu -p=SOCKET | grep -v '^#' | sort -un | wc -l); TH=$(( ${SLURM_CPUS_PER_TASK:-128} / NP ))
+clean_claims() {  # claims of jobs no longer running, or of this job's processes that died
+  local running; running=$(squeue -h -u $USER -t R -o %i | tr '\n' ' ')
+  for c in $IC/*.claim; do
+    [ -e "$c" ] || continue
+    read -r h p j < "$c" || continue
+    if [ "$j" = "$J" ]; then [ "$h" = "$H" ] && ! kill -0 "$p" 2>/dev/null && rm -f "$c" && echo "  removed own dead claim $(basename $c)"
+    elif [ "$j" != "-" ] && [[ " $running " != *" $j "* ]]; then rm -f "$c" && echo "  removed stale claim $(basename $c) (job $j)"; fi
+  done
+}
+pass=0; idle=0
+while :; do
+  pass=$((pass + 1)); clean_claims
+  for q in $(seq 0 $((NP - 1))); do
+    numactl --cpunodebind=$(pkg_nodes $q) env MQM_ROWS_FILL=1 MQM_SYM_THREADS=$TH OMP_NUM_THREADS=$TH MQM_FLINT_THREADS=$TH \
+      /usr/bin/time -v $BIN bfss N=3 $L $TH vacuum > $R/fill/p${pass}_$J.$q.out 2> $R/fill/p${pass}_$J.$q.err &
+    sleep 30  # the second process past the reading before the first claims
+  done
+  wait
+  S=$(grep -h "^rows: fill pass:" $R/fill/p${pass}_$J.*.err)
+  echo "$(date +%H:%M) pass $pass:"; echo "$S" | sed 's/^/  /'; grep -hE "Maximum res|Command terminated|exit status" $R/fill/p${pass}_$J.*.err | sed 's/^/  /'
+  [ -n "$S" ] || { echo "pass $pass printed no summary: stopping"; grep -h "error\|what()" $R/fill/p${pass}_$J.*.err | head -5; exit 7; }
+  # sums over the node's processes: work done here, and work open elsewhere (claimed spaces, waiting or claimed jobs)
+  here=$(echo "$S" | awk '{for(i=1;i<=NF;i++){if($i=="certified"&&$(i+1)=="here,")s+=$(i-1); if($i=="evaluated"&&$(i+1)=="here,")s+=$(i-1)}} END{print s+0}')
+  open=$(echo "$S" | awk '{for(i=1;i<=NF;i++){if($i=="claimed"&&$(i+1)=="elsewhere;")s+=$(i-1); if($i=="waiting")s+=$(i-1); if($i=="claimed"&&$(i+1)=="or")s+=$(i-1)}} END{print s+0}')
+  echo "  done here $here, open elsewhere $open"
+  if [ "$here" = 0 ] && [ "$open" = 0 ]; then break; fi
+  if [ "$here" = 0 ]; then idle=$((idle + 1)); [ $idle -ge ${IDLE_MAX:-15} ] && { echo "idle $idle passes: leaving the rest to the other nodes"; exit 0; }; sleep 120; else idle=0; fi
+done
+echo "$(date) fill complete: $(ls $IC | grep -c '^space_') spaces, $(ls $IC | grep -c '^rowsjob_') row jobs"
+# the rows payload, once: package 0, all its threads, memory not bound (a final claim of a job no longer running and no
+# payload: the final run failed or was cut off, taken again)
+if [ -e $R/final.claim ] && ! ls $R/cache/rows_*.bin > /dev/null 2>&1; then
+  read -r fh fj < $R/final.claim; squeue -h -j "$fj" -t R 2>/dev/null | grep -q . || { echo "stale final claim of job $fj removed"; rm -f $R/final.claim; }
+fi
+if ( set -o noclobber; echo "$H $J" > $R/final.claim ) 2> /dev/null; then
+  echo "final run (normal mode) on $H"
+  numactl --cpunodebind=$(pkg_nodes 0) env MQM_SYM_THREADS=$TH OMP_NUM_THREADS=$TH MQM_FLINT_THREADS=$TH MQM_STOP_AFTER=rows \
+    /usr/bin/time -v $BIN bfss N=3 $L $TH vacuum > $R/rows_final_$J.out 2> $R/rows_final_$J.err
+  echo "final exit=$? $(date)"; grep -hE "^rows: [0-9]|PARTIAL|STOP_AFTER|Elapsed|Maximum res" $R/rows_final_$J.err | cut -c1-240
+  ls -la $R/cache
+else
+  echo "final run taken by $(cat $R/final.claim)"
+fi
+echo "end $(date)"

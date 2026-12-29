@@ -1,0 +1,97 @@
+# Bosonic Yang-Mills quantum mechanics, the control: X, Pi in d x adjoint of SU(N), SO(d) x SU(N). The required run is
+# N = 2, d = 3; d = 5, 7, 9 never worked in the old code.
+#
+# Source (old repository bfss_packed_bootstrap, commit 08e1623, read with git show):
+#   src/bfss_packed/models/ym_su2.py   letters, brackets, H_B, the Gauss symbol, observables, presets d3_L4/6/8, escan_L8
+#
+# Units: those of bfss.model (bfss_sun.py's SU(N) units). ym_su2.py uses bfss_su2.py's letters; at N = 2 the components
+# are X_A = X_a, Pi_A = Pi_a / 2 in the planner's Pauli basis, and the brackets X Pi = 1 (trace form) are
+# ym_su2.py's [X_a, Pi_b] = d_ab.
+#
+# Conventions that differ from the old file:
+#   - ym_su2.py writes SU(2) as an SO(3) vector with the plain epsilon, so its Gauss symbol eps_abc X^J_b Pi^J_c is
+#     anti-Hermitian. Here G[a] = Tr([X^J, Pi^J] Dual[a]) is Hermitian and spans the same generators: at N = 2,
+#     G[a] = i eps_abc X^J_b Pi^J_c in ym_su2.py's components.
+#   - The old default positivity families for this model were ("gram", "ground_state") (model_schema/common.py
+#     default_families), but both old component pipelines raise NotImplementedError for any positivity other than
+#     ("gram",) (component_builder/pipeline.py, su2/pipeline.py). The states below therefore declare no ground-state
+#     positivity: the old rows are gauss, global_one_sided and hamiltonian (stationarity).
+#   - The closure [Dil, H] (the virial identity) has no old counterpart. It is there because the step-1 negative
+#     control breaks the first operator named in a closure; Dil is the dilatation, and doubling its first term breaks
+#     the relation.
+#
+# Symmetries:
+#   - marked old (docs/MODEL_FORMAT.md 10.12), besides the SO(d) and gauge factors:
+#       gradings solve: the old ProblemSpec.gradings default is "auto" at finite N (config.py lines 321-323, modes.py
+#         lines 9-11); the ym presets do not change it. X -> -X, Pi -> -Pi is one of the gradings;
+#       T, the plain time reversal: conjugation fixing every letter (Pi = -i P, so P -> -P is Pi -> Pi). The old
+#         reality rule, reality=True (ym_su2.py line 107) with the plain epsilon (eps_phase="1", docstring), keeps the
+#         real moments, which is invariance under T plus Hermiticity. In matrix terms T is L -> L^T;
+#   - not old: C (L -> -L^T), a gauge rotation at N = 2.
+#
+# Checked by hand against the source (no program run):
+#   - at N = 2, -Tr(Pi Pi) - 1/16 [Tr(XI XJ XI XJ) - Tr(XI XI XJ XJ)] equals ym_su2.py's
+#     -1/2 Pi.Pi + 1/4 [(X.X)^2 - sum_ab (X_a.X_b)^2], and x2, p, kinetic_per_component and x4 equal ym_su2.py's
+#     X.X/(d N^2), Pi.Pi/(d N^2), -Pi.Pi/(2 d N^2) and (X.X)^2/(2 d^2 N^3);
+#   - [Dil, X_A] = -X_A and [Dil, Pi_A] = Pi_A, so [Dil, H] is -2 times the kinetic term minus 4 times the quartic term;
+#   - T and C map H to H and G into the span of G for every N (each reverses the matrix order of the traces), and keep
+#     the bracket [X, Pi] = 1: T fixes both letters, C changes both signs. (Conjugation with Pi -> -Pi alone would
+#     give [X, -Pi] = -1 and is not an automorphism.)
+model ym
+
+parameter N : integer
+parameter d : integer
+parameter theta : rational                # the scanned energy of the state energy_scan
+
+group rot   : SO(d) role=global
+group gauge : SU(N) role=gauge
+rep V = rot.vector
+rep A = gauge.adjoint
+
+letter X  : boson real rep=(V, A) weight=2 dagger=+1
+letter Pi : boson real rep=(V, A) weight=4 dagger=-1
+
+bracket X Pi = 1
+bracket Pi X = -1
+
+operator H even hermitian = - Tr(Pi[I] Pi[I])
+    - 1/16 Tr(X[I] X[J] X[I] X[J])
+    + 1/16 Tr(X[I] X[I] X[J] X[J])
+
+operator G[a: A] even hermitian = Tr([X[J], Pi[J]] Dual[a])
+
+operator Dil even antihermitian = 1/2 Tr(X[I] Pi[I]) + 1/2 Tr(Pi[I] X[I])
+
+# The SO(d) generators: [Jrot[I, K], X[L]] = delta[I, L] X[K] - delta[K, L] X[I], and the same for Pi, with the brackets
+# above (the old engine's global_one_sided rows, its default row family for this model, licensed by `support singlet`).
+operator Jrot[I: V, K: V] even antihermitian = Tr(X[I] Pi[K]) - Tr(X[K] Pi[I])
+
+hamiltonian H
+gauge_generators G
+global_generators Jrot
+
+closure [Dil, H] = - 2 Tr(Pi[I] Pi[I])
+    + 1/4 Tr(X[I] X[J] X[I] X[J])
+    - 1/4 Tr(X[I] X[I] X[J] X[J])
+
+symmetry gradings solve old
+symmetry antiunitary T old { X: +1 * delta(V), Pi: +1 * delta(V) }
+symmetry charge_conjugation { X: -transpose, Pi: -transpose }
+
+observable x2 = 1/(2 d N^2) Tr(X[I] X[I])
+observable p = 2/(d N^2) Tr(Pi[I] Pi[I])
+observable kinetic_per_component = - 1/(d N^2) Tr(Pi[I] Pi[I])
+observable x4 = 1/(4 d^2 N^3) Tr(X[I] X[I] X[J] X[J])
+observable energy = H
+
+state ground {                            # old presets d3_L<L>: minimise energy
+  gauge singlet
+  support singlet
+  energy free
+}
+
+state energy_scan {                       # old preset escan_L8: eigen rows at E = theta
+  gauge singlet
+  support singlet
+  energy eigen theta
+}

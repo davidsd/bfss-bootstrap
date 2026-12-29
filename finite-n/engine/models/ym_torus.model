@@ -1,0 +1,80 @@
+# LOCAL TEST MODEL (not part of the repository): ym.model at d = 5 with a torus-subgroup state, to test the Gram of a
+# subgroup state on positive operators: -J15^2 - J25^2 (charge (+-1, 0) generators) and the Casimir.
+model ym_torus
+
+parameter N : integer
+
+group rot   : SO(5) role=global
+group gauge : SU(N) role=gauge
+rep V = rot.vector
+rep A = gauge.adjoint
+
+letter X  : boson real rep=(V, A) weight=2 dagger=+1
+letter Pi : boson real rep=(V, A) weight=4 dagger=-1
+
+bracket X Pi = 1
+bracket Pi X = -1
+
+operator H even hermitian = - Tr(Pi[I] Pi[I])
+    - 1/16 Tr(X[I] X[J] X[I] X[J])
+    + 1/16 Tr(X[I] X[I] X[J] X[J])
+
+operator G[a: A] even hermitian = Tr([X[J], Pi[J]] Dual[a])
+
+operator Dil even antihermitian = 1/2 Tr(X[I] Pi[I]) + 1/2 Tr(Pi[I] X[I])
+
+operator Jrot[I: V, K: V] even antihermitian = Tr(X[I] Pi[K]) - Tr(X[K] Pi[I])
+
+tensor P12[I: V, K: V] = { [1, 1]: 1, [2, 2]: 1 }
+tensor P34[I: V, K: V] = { [3, 3]: 1, [4, 4]: 1 }
+tensor e12[I: V, K: V] = { [1, 2]: 1, [2, 1]: -1 }
+tensor e34[I: V, K: V] = { [3, 4]: 1, [4, 3]: -1 }
+tensor R24[I: V, K: V] = { [1, 1]: 1, [2, 2]: -1, [3, 3]: 1, [4, 4]: -1, [5, 5]: 1 }
+tensor u1[I: V] = { [1]: 1 }
+tensor u2[I: V] = { [2]: 1 }
+tensor u3[I: V] = { [3]: 1 }
+tensor u4[I: V] = { [4]: 1 }
+tensor u5[I: V] = { [5]: 1 }
+
+operator L12 even hermitian = - 1/2 i e12[I, K] Jrot[I, K]
+operator J15sq even hermitian = - u1[I] u5[K] u1[L] u5[M] Jrot[I, K] Jrot[L, M] - u2[I] u5[K] u2[L] u5[M] Jrot[I, K] Jrot[L, M]
+operator Cas even hermitian = - 1/2 Jrot[I, K] Jrot[I, K]
+
+hamiltonian H
+gauge_generators G
+global_generators Jrot
+
+closure [Dil, H] = - 2 Tr(Pi[I] Pi[I])
+    + 1/4 Tr(X[I] X[J] X[I] X[J])
+    - 1/4 Tr(X[I] X[I] X[J] X[J])
+
+symmetry gradings solve
+# T (ym.model's time reversal) composed with the rotation by pi in the (2, 4) plane: fixes L12 and L34
+symmetry antiunitary T24 { X: +1 * R24(V), Pi: +1 * R24(V) }
+
+observable x2 = 1/(5 N^2) Tr(X[I] X[I])
+observable energy = H
+observable j15 = J15sq                                    # -J15^2 - J25^2 >= 0
+observable cas = Cas                                      # >= 0
+observable j35 = - u3[I] u5[K] u3[L] u5[M] Jrot[I, K] Jrot[L, M] - u4[I] u5[K] u4[L] u5[M] Jrot[I, K] Jrot[L, M]
+observable jmix = - P12[I, L] P34[K, M] Jrot[I, K] Jrot[L, M]    # -(J13^2 + J14^2 + J23^2 + J24^2): charges (+-1, +-1)
+operator A22 even hermitian = Tr(X[I] X[K]) u1[I] u1[K] - Tr(X[I] X[K]) u2[I] u2[K]
+operator B22 even hermitian = 2 Tr(X[I] X[K]) u1[I] u2[K]
+observable o22 = A22 A22 + B22 B22                        # |Tr(X1- X1-)|^2 >= 0: charge (-2, 0), two legs
+operator A11 even hermitian = Tr(X[I] X[K]) u1[I] u3[K] - Tr(X[I] X[K]) u2[I] u4[K]
+operator B11 even hermitian = Tr(X[I] X[K]) u1[I] u4[K] + Tr(X[I] X[K]) u2[I] u3[K]
+observable o11 = A11 A11 + B11 B11                        # |Tr(X1- X2-)|^2 >= 0: charge (-1, -1), two legs
+operator A10 even hermitian = Tr(X[I] X[K]) u1[I] u5[K]
+operator B10 even hermitian = Tr(X[I] X[K]) u2[I] u5[K]
+observable o10 = A10 A10 + B10 B10                        # |Tr(X1- X5)|^2 >= 0: charge (-1, 0), one leg
+observable l34sq = - 1/4 e34[I, K] e34[L, M] Jrot[I, K] Jrot[L, M]
+observable l12sq = L12 L12                                # >= 0
+
+state torus {
+  gauge singlet
+  subgroup T = stabilizer(P12, P34, e12, e34)
+}
+
+state plain {
+  gauge singlet
+}

@@ -1,0 +1,10 @@
+20  unsigned int maxIteration
+1.000000e-14  double 0.0 < epsilonStar
+1.000000e+04  double 0.0 < lambdaStar
+2.000000e+00  double 1.0 < omegaStar
+-1.000000e+05  double lowerBound
+1.000000e+05  double upperBound
+1.000000e-01  double 0.0 <= betaStar < 1.0
+3.000000e-01  double 0.0 <= betaBar < 1.0, betaStar <= betaBar
+9.000000e-01  double 0.0 < gammaStar < 1.0
+1.000000e-11  double 0.0 < epsilonDash

@@ -1,0 +1,4 @@
+affine map /path/to/scratch/BFSS/su4/runs/L10-n26/post_g/affine.npz: 991 free keys, 710 cut, 281 variables
+blocks written for hpmap (219 blocks, 872310 records), 1.7 s
+hpmap sdpa: 28.8 MB of entries, 1.0 s
+written /path/to/scratch/BFSS/su4/runs/L10-n26/post_g/kx/problem_exact.dat-s: 281 variables, 219 blocks (largest 23); c0 x2 0, kinetic_per_component 0

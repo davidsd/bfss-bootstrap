@@ -1,0 +1,132 @@
+#!/bin/bash
+#SBATCH -A ACCOUNT --nodes=1 --ntasks-per-node=1 --cpus-per-task=128 --mem=240G
+#SBATCH -o /path/to/scratch/BFSS/su4/logs/%x_%j.out
+#SBATCH --signal=B:TERM@180
+# su4keys12.sb (2026-12-03): the key sectors of SU(4) level L (the keys stage's own cost at L12: the L12 keys
+# measurement, one node, at most 12 h). Fill mode
+# (MQM_KEYS_FILL, keys_step.cpp): a process certifies the sectors named in MQM_KEYS_SECTORS and writes each to the item
+# cache (keys_<hash>.bin; a sector is saved only when it is finished, nothing inside a sector is resumable).
+# One process per TASK of the tasks file, on its own NUMA domains (16 cores each on a compute node), started in the
+# file's order as domains come free:
+#     ND VLIM_GB LABEL[;LABEL..]      ND domains (threads = cores of them), address-space limit in GB (0: none), sectors
+# The tasks file is given as a path, or as a pointer file (*.current: its first line is the path), read at start.
+# Per task: t<k>.out / t<k>.err (MQM_KEYS_PHASES: a progress line a minute, phase times, busy threads; /usr/bin/time),
+# t<k>.rc; samples.log: every process's resident size once a minute. A TERM 180 s before the limit prints the summary,
+# stops the processes and removes their claims.
+# usage: sbatch -J su4k12<tag> -p <partition> -t HH:MM:SS su4keys12.sb LEVEL BUILD TASKS TAG
+set -u; ulimit -c 0
+[ -n "${SU4_D:-}" ] || { module purge; module load slurm cpu/0.21.2a gcc/13.3.0/t46rsdv; }
+L=$1; B=$2; TF=$3; TAG=$4
+W=${SU4_W:-$HOME/su4bfss}; D=${SU4_D:-/path/to/scratch/BFSS/su4}; BIN=$D/bin/gram_bench.$B
+IC=$D/item_cache_L12; R=$D/runs/L$L-keys/$TAG-${SLURM_JOB_ID:-0}
+[ -x $BIN ] || { echo "no $BIN"; exit 2; }
+case "$TF" in *.current) TF=$(head -1 "$TF");; esac
+[ -s "$TF" ] || { echo "no tasks file $TF"; exit 2; }
+mkdir -p $R $IC; cd $R; cp "$TF" $R/tasks.txt
+export LD_LIBRARY_PATH=$W/deps/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH} LANG=C MQM_PROGRESS=1
+# the fermionic sectors of weight 12 by monomial pivots (no step budget, as X:7,psi:2 at L10: under auto a sector past
+# its budget may be finished on dense points, which the rows and the Gram then pay per member); the others: auto
+MF="X:7,psi:2=pivots;Pi:1,X:1,psi:6=pivots;Pi:1,X:4,psi:4=pivots;Pi:1,X:7,psi:2=pivots;Pi:2,X:2,psi:4=pivots;Pi:2,X:5,psi:2=pivots;Pi:3,X:3,psi:2=pivots;Pi:3,psi:4=pivots;Pi:4,X:1,psi:2=pivots;X:3,psi:6=pivots;X:6,psi:4=pivots;X:9,psi:2=pivots;psi:8=pivots"
+# another job of this kind on the same item cache: its claims would be removed below
+OTHER=$(squeue -u $USER -h -t RUNNING -o "%i %j" | awk -v me="${SLURM_JOB_ID:-0}" '$2 ~ /^su4k12/ && $1 != me' | head -3)
+[ -n "$OTHER" ] && { echo "another keys job is running ($OTHER): not starting"; exit 3; }
+# the engine digest's folder of the item cache
+PR=$R/digest_probe; mkdir -p $PR; MQM_ITEM_CACHE=$PR MQM_STOP_AFTER=keys $BIN bfss N=4 2 1 vacuum > /dev/null 2>&1
+DG=$(ls $PR | grep -E '^[0-9a-f]{64}$' | head -1); rm -rf $PR; [ -n "$DG" ] || { echo "no engine digest from $BIN"; exit 5; }
+mkdir -p $IC/$DG
+[ -d $D/keys_relay ] && for f in $D/keys_relay/keys_*.bin; do [ -f "$f" ] && cp -n "$f" $IC/$DG/; done
+STALE=$(ls $IC/$DG/*.claim 2>/dev/null | wc -l); [ "$STALE" -gt 0 ] && { echo "removing $STALE stale claims"; rm -f $IC/$DG/*.claim; }
+# the NUMA domains of this job's cores, with their package
+ALLOWED=$(grep -m1 Cpus_allowed_list /proc/self/status | cut -f2)
+mapfile -t DOMS < <(lscpu -p=CPU,NODE,SOCKET | grep -v '^#' | awk -F, -v a="$ALLOWED" '
+  BEGIN{n=split(a,r,","); for(i=1;i<=n;i++){m=split(r[i],b,"-"); lo=b[1]; hi=(m==2?b[2]:b[1]); for(c=lo;c<=hi;c++) ok[c]=1}}
+  ($1 in ok){k[$2]++; s[$2]=$3} END{for(d in k) print d, s[d], k[d]}' | sort -n)
+NDOM=${#DOMS[@]}
+declare -a DNODE DSOCK DCORES DFREE
+for i in "${!DOMS[@]}"; do read -r a b c <<< "${DOMS[$i]}"; DNODE[$i]=$a; DSOCK[$i]=$b; DCORES[$i]=$c; DFREE[$i]=1; done
+echo "start $(date) host $(hostname) level $L build $B binary $(md5sum < $BIN | cut -c1-12) digest $DG tasks $TF tag $TAG dir $R"
+echo "domains: ${DOMS[*]} (node package cores); item cache $IC/$DG: $(ls $IC/$DG | grep -c '^keys_.*bin$') key entries"
+# the sector table (nothing computed), and every task's labels checked against it
+env MQM_ITEM_CACHE=$IC MQM_KEYS_FILL=largest MQM_KEYS_SECTORS=none $BIN bfss N=4 $L 1 vacuum > $R/table.out 2> $R/table.err
+grep -h "^keys: .* sectors" $R/table.err | tr ' ' '\n' | grep "=" | grep -v "^(label" | tr -d ';' > $R/table.txt
+echo "table: $(awk -F= '{n++; s+=$NF} END{print n " entries, " s " keys"}' $R/table.txt)"
+mapfile -t TASKS < <(grep -vE '^[[:space:]]*(#|$)' $R/tasks.txt)
+NT=${#TASKS[@]}
+declare -a TND TVL TLAB TST TPID TDOM TT0
+for k in "${!TASKS[@]}"; do
+  read -r nd vl lab <<< "${TASKS[$k]}"; TND[$k]=$nd; TVL[$k]=$vl; TLAB[$k]=$lab; TST[$k]=0
+  IFS=';' read -ra LS <<< "$lab"
+  for s in "${LS[@]}"; do grep -qx -- "$s=[0-9]*" $R/table.txt || echo "WARNING task $k: sector [$s] is not in the table"; done
+  [ "$nd" -le "$NDOM" ] || { echo "task $k asks for $nd domains of $NDOM: dropped"; TST[$k]=2; }
+done
+( while :; do
+    echo "t $(date +%s) $(date +%H:%M:%S) node $(free -g | awk '/Mem:/{print "used " $3 " free " $4 " cache " $6 " GB"}')"
+    ps -C gram_bench.$B -o pid=,rss=,nlwp=,pcpu=,etimes= | awk '{printf "  pid %s rss %.2f GB thr %s cpu %s et %s\n", $1, $2/1048576, $3, $4, $5}'
+    sleep 60
+  done ) >> $R/samples.log 2>&1 &
+SAMPLER=$!
+pick() {  # ND -> the indices of free domains, on one package when it has enough (the fuller package first)
+  local nd=$1 best="" s i list n bestn=999
+  for s in $(printf '%s\n' "${DSOCK[@]}" | sort -un); do
+    list=""; n=0
+    for i in "${!DFREE[@]}"; do [ "${DFREE[$i]}" = 1 ] && [ "${DSOCK[$i]}" = "$s" ] && { list="$list $i"; n=$(( n + 1 )); }; done
+    [ $n -ge $nd ] && [ $n -lt $bestn ] && { bestn=$n; best=$(echo $list | tr ' ' '\n' | head -$nd | tr '\n' ' '); }
+  done
+  if [ -z "$best" ]; then
+    list=""; n=0
+    for i in "${!DFREE[@]}"; do [ "${DFREE[$i]}" = 1 ] && { list="$list $i"; n=$(( n + 1 )); }; done
+    [ $n -ge $nd ] && best=$(echo $list | tr ' ' '\n' | head -$nd | tr '\n' ' ')
+  fi
+  echo $best
+}
+report() {  # task k: its finished sectors, phase lines, peak
+  local k=$1
+  echo "-- task $k [${TLAB[$k]}] domains [${TDOM[$k]}] rc $(cat $R/t$k.rc 2>/dev/null || echo running) wall $(( $(date +%s) - ${TT0[$k]} )) s;$(grep -hE 'Maximum res' $R/t$k.err | tr -s ' \t' ' ' | sed 's/Maximum resident set size (kbytes):/ peak kB/')"
+  grep -hE "keys: fill: sector .* rank|pivots done|what\(\)|terminate|bad_alloc" $R/t$k.err | cut -c1-420
+}
+finish() {
+  echo "== TERM $(date): stopping"
+  for k in "${!TASKS[@]}"; do
+    [ "${TST[$k]}" = 1 ] || continue
+    echo "-- task $k [${TLAB[$k]}] unfinished after $(( $(date +%s) - ${TT0[$k]} )) s; last lines:"; grep -hE "^pivots r=|keys: fill" $R/t$k.err | tail -3 | cut -c1-420
+  done
+  pkill -TERM -u $USER -x gram_bench.$B; sleep 5; pkill -KILL -u $USER -x gram_bench.$B
+  kill $SAMPLER 2>/dev/null
+  rm -f $IC/$DG/*.claim
+  echo "waiting tasks: $(for k in "${!TASKS[@]}"; do [ "${TST[$k]}" = 0 ] && printf '[%s] ' "${TLAB[$k]}"; done)"
+  echo "item cache: $(ls $IC/$DG | grep -c '^keys_.*bin$') key entries; end $(date)"
+  exit 0
+}
+trap finish TERM
+while :; do
+  for k in "${!TASKS[@]}"; do
+    [ "${TST[$k]}" = 0 ] || continue
+    SEL=$(pick ${TND[$k]}); [ -n "$SEL" ] || continue
+    NODES=""; TH=0
+    for i in $SEL; do DFREE[$i]=0; NODES="${NODES:+$NODES,}${DNODE[$i]}"; TH=$(( TH + DCORES[$i] )); done
+    TDOM[$k]="$SEL"; TST[$k]=1; TT0[$k]=$(date +%s)
+    (
+      [ "${TVL[$k]}" -gt 0 ] && ulimit -v $(( TVL[$k] * 1024 * 1024 ))
+      numactl --cpunodebind=$NODES env MQM_ITEM_CACHE=$IC MQM_KEYS_FILL=largest MQM_KEYS_SECTORS="${TLAB[$k]}" MQM_KEYS_METHOD_FOR="$MF" \
+        MQM_KEYS_PHASES=1 MQM_MAX_DRAWS_FACTOR=400 MQM_SYM_THREADS=$TH OMP_NUM_THREADS=$TH \
+        /usr/bin/time -v $BIN bfss N=4 $L $TH vacuum > $R/t$k.out 2> $R/t$k.err
+      echo $? > $R/t$k.rc
+    ) &
+    TPID[$k]=$!
+    echo "$(date +%H:%M:%S) task $k started: [${TLAB[$k]}] on NUMA nodes $NODES, $TH threads, limit ${TVL[$k]} GB"
+  done
+  RUN=0; WAITING=0
+  for k in "${!TASKS[@]}"; do [ "${TST[$k]}" = 1 ] && RUN=$(( RUN + 1 )); [ "${TST[$k]}" = 0 ] && WAITING=$(( WAITING + 1 )); done
+  [ $RUN -eq 0 ] && { [ $WAITING -gt 0 ] && echo "$WAITING tasks cannot be placed"; break; }
+  sleep ${SU4_POLL:-5}   # (a TERM is handled when this sleep returns)
+  for k in "${!TASKS[@]}"; do
+    [ "${TST[$k]}" = 1 ] || continue
+    if [ -f $R/t$k.rc ]; then
+      TST[$k]=2; for i in ${TDOM[$k]}; do DFREE[$i]=1; done
+      echo "$(date +%H:%M:%S) task $k ended"; report $k
+    fi
+  done
+done
+kill $SAMPLER 2>/dev/null
+echo "== all tasks ended $(date); item cache: $(ls $IC/$DG | grep -c '^keys_.*bin$') key entries, $(ls $IC/$DG/*.claim 2>/dev/null | wc -l) claims"
+echo "end $(date)"

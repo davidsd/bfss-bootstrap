@@ -1,0 +1,97 @@
+#!/bin/bash
+#SBATCH -N 1 --exclusive
+#SBATCH -o /path/to/scratch/BFSS/su2/logs/%x_%j.out
+# SU(2) runs, 2026-11-24: the projected Gram of SU(2) BFSS (the mqm_bootstrap repository) on cluster B's AMD nodes (whole
+# nodes: 64 cores, 256 GB), batch by batch.
+# usage: sbatch -J name -p amdq --mem=240G -t .. gram_sym.sb MODE LEVEL ["x2:min x2:max"]
+#   run folder R = $D/runs/L<LEVEL><TAG>: cache/ holds the keys (and rows) stage payloads; ROWS_FILE=<rows payload>
+#   loads the relations from a file instead (L15 takes L14's). BUDGET = a batch's squared rows (MQM_GRAM_BATCH).
+#   TH = threads of each process (default: the node's cores for one process, cores / number of PARTS for parts).
+#   MODE elim   the elimination alone, saved to R/elim.bin (the solved map every other mode loads)
+#        list   the batches of BUDGET listed, nothing computed
+#        parts  PARTS="k1 k2 .." : those batches, one process each side by side on the node (the Gram step is often on
+#               one core between sectors, so several narrow processes use a node better than one wide), each written
+#               to R/parts with its own item cache R/item/<k> (a restart continues); a part that is there is skipped
+#        merge  the parts assembled (a missing one is computed), the Gram saved to R/gram_proj.bin; then per objective
+#               prepare, the random-rank test, the exact presolve, SDPA-DD and the exact SDP (problem_exact.dat-s)
+#        frexport the exact SDP before any recession direction is removed, for the lab's facial reduction (solve_fr/)
+#        single the whole Gram in one run, saved to R/gram_single.bin (the check of the parts at low levels)
+set -uo pipefail
+export PATH=/cm/shared/apps/slurm/current/bin:$PATH
+W=$HOME/su2bfss; D=/path/to/scratch/BFSS/su2
+MODE=$1; L=$2; OBJS=${3:-"x2:min x2:max"}; BIN=${BIN:-$W/bin/gram_bench.s1}; R=$D/runs/L$L${TAG:-}
+CORES=$(lscpu -p=CORE,SOCKET | grep -v '^#' | sort -u | wc -l); NP=$(echo ${PARTS:-x} | wc -w)
+if [ -z "${TH:-}" ]; then if [ "$MODE" = parts ]; then TH=$(( CORES / NP )); else TH=$(( CORES / 2 )); fi; fi
+mkdir -p $R/cache $R/parts $R/log
+export LD_LIBRARY_PATH=$W/deps/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH} LANG=C MQM_PROGRESS=1 MQM_SYM_THREADS=$TH OMP_NUM_THREADS=$TH
+export MQM_STAGE_CACHE=$R/cache MQM_GRAM_STEP=1 MQM_GRAM_PROJECT=1 MQM_GRAM_NULLFREE=${NULLFREE:-gjqh}
+export MQM_OPEN_CACHE_ENTRIES=${MQM_OPEN_CACHE_ENTRIES:-268435456}
+[ -n "${BUDGET:-}" ] && export MQM_GRAM_BATCH=$BUDGET
+[ -n "${ROWS_FILE:-}" ] && { [ -f "$ROWS_FILE" ] || { echo "no $ROWS_FILE"; exit 4; }; export MQM_LOAD_ROWS=$ROWS_FILE; }
+[ -n "${EXTRA:-}" ] && export $EXTRA
+SDPA=${SDPA:-$W/bin/sdpa_dd}
+run() { /usr/bin/time -v $BIN bfss N=2 $L $TH vacuum; }
+echo "start $(date) host $(hostname) cores $CORES mode $MODE level $L threads $TH parts [${PARTS:-}] budget ${BUDGET:-default} rows ${ROWS_FILE:-stage cache} binary $(md5sum < $BIN | cut -c1-12) job ${SLURM_JOB_ID:-none} dir $R"
+case $MODE in
+elim)
+  MQM_SAVE_ELIM=$R/elim.bin.tmp MQM_ELIM_ONLY=1 run > $R/log/elim.out 2> $R/log/elim.err; rc=$?
+  [ $rc = 0 ] && mv $R/elim.bin.tmp $R/elim.bin
+  echo "exit=$rc"; grep -E "elimination before|Elapsed|Maximum res" $R/log/elim.err; grep -c "^elimination prime" $R/log/elim.err; ls -la $R/elim.bin ;;
+list)
+  MQM_LOAD_ELIM=$R/elim.bin MQM_GRAM_LIST_BATCHES=1 run > $R/log/list.out 2> $R/log/list.err; echo "exit=$?"
+  grep -E "^gram: (null|batch|layout|proj)|parts only|Elapsed|Maximum res|what" $R/log/list.err | cut -c1-200 ;;
+parts)
+  i=0
+  for K in $PARTS; do
+    # the processes spread over the sockets in turn (each on its socket's cores)
+    S=$(( i % 2 )); CPUS=$(lscpu -p=CPU,SOCKET | grep -v '^#' | awk -F, -v s=$S '$2==s{printf "%s%s", (n++?",":""), $1}')
+    ( export MQM_ITEM_CACHE=$R/item/$K; mkdir -p $MQM_ITEM_CACHE
+      # SEED=1: this binary's digest folder (made by a level-4 run) takes the items of the batch's other digest folders
+      # (the same batch started with an earlier build: its finished sectors and probe rows; a build that changes no result)
+      if [ "${SEED:-0}" = 1 ]; then
+        MQM_STAGE_CACHE=$R/cache4 MQM_STOP_AFTER=keys $BIN bfss N=2 4 1 vacuum > /dev/null 2>&1
+        DG=$(ls -td $MQM_ITEM_CACHE/*/ | head -1)
+        for d in $MQM_ITEM_CACHE/*/; do [ "$d" != "$DG" ] && cp -n $d/* $DG/ 2>/dev/null; done
+        echo "part $K seeded: $(ls $DG | sed 's/_.*//' | sort | uniq -c | tr '\n' ' ')"
+      fi
+      MQM_LOAD_ELIM=$R/elim.bin MQM_GRAM_PARTS=$R/parts MQM_GRAM_PART=$K taskset -c $CPUS /usr/bin/time -v $BIN bfss N=2 $L $TH vacuum > $R/log/part_$K.out 2> $R/log/part_$K.err
+      echo "part $K exit=$? $(date)" ) &
+    i=$(( i + 1 ))
+  done
+  wait
+  for K in $PARTS; do
+    echo "== part $K"; grep -E "^gram: layout|^gram: batch $K of.*key coeff|Elapsed|Maximum res|User time|what\(\)" $R/log/part_$K.err | cut -c1-220
+    ls -la $R/parts | grep "part_${K}_of" | cut -c20-
+  done ;;
+single)
+  export MQM_ITEM_CACHE=$R/item/single; mkdir -p $MQM_ITEM_CACHE
+  MQM_LOAD_ELIM=$R/elim.bin MQM_SAVE_GRAM=$R/gram_single.bin run > $R/log/single.out 2> $R/log/single.err; echo "exit=$?"
+  grep -E "^gram: (null|batch|layout|proj)|Elapsed|Maximum res|User time|what" $R/log/single.err | cut -c1-200; grep -hE "gram step|^prepare|^solve:" $R/log/single.out | cut -c1-300
+  md5sum $R/gram_single.bin ;;
+merge)
+  export MQM_SOLVE_BINARY=$SDPA MQM_SOLVE_PROBE_BINARY=$SDPA MQM_ITEM_CACHE=$R/item/merge; mkdir -p $MQM_ITEM_CACHE
+  first=1
+  for OBJ in $OBJS; do
+    T=${OBJ/:/_}; mkdir -p $R/solve_$T
+    if [ $first = 1 ] && [ ! -f $R/gram_proj.bin ]; then G="MQM_GRAM_PARTS=$R/parts MQM_SAVE_GRAM=$R/gram_proj.bin.tmp"; else G="MQM_LOAD_GRAM=$R/gram_proj.bin"; fi
+    X=""; [ -x $SDPA ] && [ "${NOSOLVE:-0}" != 1 ] && X="MQM_PREPARE=$OBJ MQM_SOLVE=1 MQM_SOLVE_DIR=$R/solve_$T MQM_SOLVE_EXACT_DIGITS=${DIGITS:-250} MQM_SOLVE_RANDOM_RANK=1"
+    env $G $X MQM_LOAD_ELIM=$R/elim.bin /usr/bin/time -v $BIN bfss N=2 $L $TH vacuum > $R/log/$T.out 2> $R/log/$T.err; rc=$?
+    [ -f $R/gram_proj.bin.tmp ] && mv $R/gram_proj.bin.tmp $R/gram_proj.bin
+    echo "== $OBJ exit=$rc $(date)"
+    grep -hE "^gram: (proj|batch|null|layout)|random rank|reduce:|exact write|what" $R/log/$T.err | cut -c1-240
+    grep -hE "gram step|gram \(TEMP|^prepare|^elimination|^solve:" $R/log/$T.out | cut -c1-320
+    grep -hE "Elapsed|Maximum res" $R/log/$T.err
+    first=0; [ -z "$X" ] && break
+  done
+  [ -f $R/gram_proj.bin ] && md5sum $R/gram_proj.bin ;;
+frexport)
+  # the exact SDP for the lab's numerical facial reduction: common kernels and lineality removed, NO recession
+  # direction removed, the objective x2 one variable, DIGITS digits; no solve (MQM_SOLVE_EXTERNAL)
+  export MQM_SOLVE_BINARY=$SDPA MQM_SOLVE_PROBE_BINARY=$SDPA
+  mkdir -p $R/solve_fr
+  env MQM_LOAD_GRAM=$R/gram_proj.bin MQM_LOAD_ELIM=$R/elim.bin MQM_PREPARE=x2:min MQM_SOLVE=1 MQM_SOLVE_DIR=$R/solve_fr MQM_SOLVE_NO_RECESSION=1     MQM_SOLVE_EXACT_OBJVAR=1 MQM_SOLVE_EXACT_DIGITS=${DIGITS:-250} MQM_SOLVE_EXTERNAL=1 MQM_SOLVE_RANDOM_RANK=1     /usr/bin/time -v $BIN bfss N=2 $L $TH vacuum > $R/log/fr.out 2> $R/log/fr.err; echo "exit=$?"
+  grep -hE "random rank|reduce:|exact write|write:|what" $R/log/fr.err | cut -c1-220 | tail -8; grep -hE "Elapsed|Maximum res" $R/log/fr.err
+  ls -la $R/solve_fr | cut -c25-; head -c 300 $R/solve_fr/problem_exact.dat-s | head -3 | cut -c1-200; cat $R/solve_fr/objective_constant.txt | cut -c1-200 ;;
+*) echo "unknown mode $MODE"; exit 2 ;;
+esac
+echo "end $(date)"

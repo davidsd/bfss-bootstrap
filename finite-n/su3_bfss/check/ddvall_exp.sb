@@ -1,0 +1,18 @@
+#!/bin/bash
+#SBATCH -A ACCOUNT -p shared --nodes=1 --ntasks-per-node=1 --cpus-per-task=32 --mem=32G -t 2:00:00
+#SBATCH -o /path/to/scratch/BFSS/su3/logs/%x_%j.out
+# ddvall_exp.sb (2026-11-29): the __float128 check (ddverify4) of every direction of OUT that has a
+# solution (k<k>.sol, k<k>.head, k<k>.json) and no k<k>.verify yet, one after the other (~2.5 min each: the 83 GB
+# cache is read once a check). usage: sbatch -J ddvall ddvall_exp.sb [OUTDIR]
+set -u
+X=/path/to/scratch/BFSS/su3; O=${1:-$X/runs/L12-e7/scan144}; C=${CACHE:-$X/runs/L12-e7/post_k8/kx/body.dat-s.ddcache}
+echo "start $(date) host $(hostname) job $SLURM_JOB_ID ddverify4 $(md5sum < $X/ddscan/ddverify4 | cut -c1-10)"
+for j in $(ls $O/k*.json 2>/dev/null); do
+  k=$(basename $j .json); k=${k#k}
+  [ -s $O/k$k.sol ] && [ -s $O/k$k.head ] || continue
+  [ -s $O/k$k.verify ] && continue
+  echo "== direction $k $(date +%T)"
+  $X/ddscan/ddverify4 $C $O/k$k.sol $O/k$k.head $SLURM_CPUS_PER_TASK > $O/k$k.verify.tmp && mv $O/k$k.verify.tmp $O/k$k.verify
+  grep -E "^values|X.Y =|NOT positive|every SDP block" $O/k$k.verify | cut -c1-230
+done
+echo "end $(date)"

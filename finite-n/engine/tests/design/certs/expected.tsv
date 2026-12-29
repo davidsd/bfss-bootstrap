@@ -1,0 +1,18 @@
+good_min.cert	VERIFIED bound 1	SHAPE coordinates=1 blocks=2 equalities=0 point=vacuum/x2/minimize/-
+claim_too_strong.cert	REJECTED the claimed bound 1 is stronger than the certified bound -1	-
+not_psd.cert	REJECTED dual block 0 is not positive semidefinite	-
+stationarity_fails.cert	REJECTED stationarity fails at coordinate 0: expected 1, got 2	-
+decimal_claim.cert	REJECTED malformed number '1.0' in line 4 (exact p/q required)	-
+zero_denominator.cert	REJECTED zero denominator in '1/0' in line 11	-
+good_max.cert	VERIFIED bound -1	SHAPE coordinates=1 blocks=2 equalities=0 point=vacuum/x2/maximize/-
+max_claim_too_strong.cert	REJECTED the claimed bound -2 is stronger than the certified bound -1	-
+good_infeasible.cert	VERIFIED infeasible	SHAPE coordinates=1 blocks=1,1 equalities=0 point=vacuum/x2/minimize/-
+infeasible_fails.cert	REJECTED stationarity fails at coordinate 0: expected 0, got 1	-
+good_equality.cert	VERIFIED bound 0	SHAPE coordinates=2 blocks=1 equalities=1 point=vacuum/x2/minimize/-
+repeated_header.cert	REJECTED 'coordinates' appears twice at line 7	-
+no_point.cert	REJECTED incomplete certificate (header with point, objective, dual and end are all required)	-
+point_sense_mismatch.cert	REJECTED the sense in 'point' differs from the 'sense' line	-
+header_after_objective.cert	REJECTED header statement 'F' after 'objective' at line 14	-
+empty_problem.cert	REJECTED degenerate problem: the objective depends on no coordinate	-
+constant_block.cert	REJECTED degenerate problem: block 0 depends on no coordinate	-
+unused_coordinate.cert	REJECTED degenerate problem: coordinate 1 appears in no constraint	-

@@ -1,0 +1,40 @@
+#!/bin/bash
+#SBATCH -A ACCOUNT -p preempt --nodes=1 --ntasks-per-node=1 --cpus-per-task=64 --mem=124G -t 00:59:00
+#SBATCH -o /path/to/scratch/BFSS/su4/logs/%x_%j.out
+# su4chain25.sb (2026-12-02 night): the reduction route of su4chain24.sb with the tools of the speed-up
+# work: kfr2w5.py (Cholesky orthonormalization by FLINT products, propagate in threads), the probes by the threaded
+# sdpa_dd_k9, libkhp5.so (LU panels and limbs contiguous). Same stages, same arguments, same states and export:
+#   1. post4: su4kfr_step5.sh "aff kfr" with --num-max-vars 64 (the affine map copied from an earlier run of the level
+#      when its rows payload is the same);
+#   2. post_g: su4kfrz6_step.sh "--zero-diag 1e-5 --any-phase", then the export, the two solves, the verification.
+# Measured 2026-12-02 on 64 cores: L10 349 + 1,276 s (production 372 + 4,560), L11 743 + 547 s (1,774 + ~1,620); the
+# solver's input byte-identical to production's. Every stage resumes; a level not finished submits its next link.
+# usage: sbatch -J su4ch<L> su4chain25.sb LEVEL BUILDTAG [LINK 1] [BUDGET 3200] [MAXLINK 4] [AFFINE_FROM run folder]
+set -uo pipefail; ulimit -c 0
+module purge; module load slurm cpu/0.21.2a gcc/13.3.0/t46rsdv
+LV=$1; B=$2; LINK=${3:-1}; BUDGET=${4:-3200}; MAXLINK=${5:-4}; AFF=${6:-}
+D=/path/to/scratch/BFSS/su4; K=$D/kfr2; S=$D/scripts; R=$D/runs/L$LV-$B
+echo "start $(date) host $(hostname) level $LV run $R link $LINK of at most $MAXLINK budget $BUDGET s allowed $(grep -m1 Cpus_allowed_list /proc/self/status | cut -f2)"
+[ -s $R/sdp_x2max.bin ] || { echo "no $R/sdp_x2max.bin"; exit 3; }
+one() {
+  mkdir -p $R/post4
+  if [ ! -s $R/post4/affine.npz ] && [ -n "$AFF" ] && [ -s $AFF/affine.npz ]; then cp -p $AFF/affine.npz $R/post4/affine.npz; echo "affine map copied from $AFF"; fi
+  if ! grep -q "done:" $R/post4/kfr.log 2>/dev/null; then
+    ORDER=$K/order_mv2.txt POST=post4 KFR_ARGS="--num-max-vars 64" bash $S/su4kfr_step5.sh 0 $R "aff kfr" || return 4
+  fi
+  grep -q "done:" $R/post4/kfr.log 2>/dev/null || return 4
+  if [ ! -s $R/post_g/dd/k2.json ] || [ ! -s $R/post_g/dd/k0.json ]; then
+    ORDER=$K/order_mv2.txt bash $S/su4kfrz6_step.sh 0 $R post4 post_g "--zero-diag 1e-5 --any-phase" "exp dd ver"
+    grep -q "done:" $R/post_g/kfr.log 2>/dev/null && [ ! -s $R/post_g/kx/blocks.map ] && POST=post_g bash $S/su4kfr_step5.sh 0 $R "exp dd ver"
+  fi
+  [ -s $R/post_g/dd/k2.json ] && [ -s $R/post_g/dd/k0.json ]
+}
+export -f one; export D K S R AFF
+timeout $BUDGET bash -c one > $D/logs/chain25_L${LV}_${B}_link$LINK.out 2>&1; echo "link $LINK exit=$? $(date)"
+tail -30 $D/logs/chain25_L${LV}_${B}_link$LINK.out | cut -c1-300
+if [ -s $R/post_g/dd/k2.json ] && [ -s $R/post_g/dd/k0.json ]; then
+  echo "LEVEL_DONE $LV"; cat $R/post_g/dd/k2.json $R/post_g/dd/k0.json; tail -4 $R/post_g/dd/k2.verify 2>/dev/null | cut -c1-250
+  rm -f $R/post4/probe*.dat-s $R/post_g/probe*.dat-s
+elif [ $LINK -lt $MAXLINK ]; then cd $S && sbatch -J ${SLURM_JOB_NAME:-su4ch} su4chain25.sb $LV $B $(( LINK + 1 )) $BUDGET $MAXLINK "$AFF" | tail -1
+fi
+echo "end $(date)"

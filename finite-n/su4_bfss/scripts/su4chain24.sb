@@ -1,0 +1,53 @@
+#!/bin/bash
+#SBATCH -A ACCOUNT -p preempt --nodes=1 --ntasks-per-node=1 --cpus-per-task=64 --mem=124G -t 00:59:00
+#SBATCH -o /path/to/scratch/BFSS/su4/logs/%x_%j.out
+# su4chain24.sb (2026-12-02; 24: 64 cores, one level per job (give ONE level), the step scripts' version 3
+# pins to the job's own cores): the reduction route (the recipe that solved L10 on 2026-12-01) for the
+# levels' Gram matrices recomputed with engine n23, one level per CPU package of one node, in links of under an hour on
+# the preempt partition; every stage resumes (kfr2 --resume with its saved state; the other stages skip what exists).
+# Per level LV (run folder su4/runs/L<LV>-<BUILD> with sdp_x2max.bin and cache/rows_*.bin):
+#   1. post4: su4kfr_step3.sh "aff kfr" (kfr2 v19, order_mv2, --num-max-vars 64); the affine map is copied from the
+#      first run of the level (the relations are the same payload) when it is there
+#   2. post_g: su4kfrz3_step.sh with kfr2w3.py "--zero-diag 1e-5 --any-phase", then export, the two solves, the verify
+# A level is finished when post_g/dd/k0.json and k2.json exist; else the script submits its next link (at most MAXLINK).
+# usage: sbatch -J su4ch su4chain24.sb "LV0 LV1" [BUILD n23] [LINK 1] [BUDGET 3200] [MAXLINK 6]
+set -uo pipefail; ulimit -c 0
+module purge; module load slurm cpu/0.21.2a gcc/13.3.0/t46rsdv
+LVS=$1; B=${2:-n23}; LINK=${3:-1}; BUDGET=${4:-3200}; MAXLINK=${5:-6}
+D=/path/to/scratch/BFSS/su4; K=$D/kfr2; S=$D/scripts
+echo "start $(date) host $(hostname) levels [$LVS] build $B link $LINK of at most $MAXLINK budget $BUDGET s allowed $(grep -m1 Cpus_allowed_list /proc/self/status | cut -f2)"
+one() {  # level, package
+  local LV=$1 PKG=$2 R=$D/runs/L$1-$B OLD=$D/runs/L$1-x1
+  [ -s $R/sdp_x2max.bin ] || { echo "level $LV: no $R/sdp_x2max.bin yet"; return 3; }
+  mkdir -p $R/post4
+  if [ ! -s $R/post4/affine.npz ]; then
+    A=$(ls $OLD/post_g/affine.npz $OLD/post_g2/affine.npz $OLD/post4/affine.npz 2>/dev/null | head -1)
+    if [ -n "$A" ] && cmp -s $(ls $OLD/cache/rows_*.bin | head -1) $(ls $R/cache/rows_*.bin | head -1); then cp -p $A $R/post4/affine.npz; echo "level $LV: affine map copied from $A"; fi
+  fi
+  if ! grep -q "done:" $R/post4/kfr.log 2>/dev/null; then
+    ORDER=$K/order_mv2.txt POST=post4 KFR_ARGS="--num-max-vars 64" bash $S/su4kfr_step3.sh $PKG $R "aff kfr" || return 4
+  fi
+  grep -q "done:" $R/post4/kfr.log 2>/dev/null || return 4
+  if [ ! -s $R/post_g/dd/k2.json ] || [ ! -s $R/post_g/dd/k0.json ]; then
+    KFR=kfr2w3.py ORDER=$K/order_mv2.txt bash $S/su4kfrz3_step.sh $PKG $R post4 post_g "--zero-diag 1e-5 --any-phase" "exp dd ver"
+    # (su4kfrz2 exports only after an accepted direction; with none, the 5-direction state is the final one)
+    grep -q "done:" $R/post_g/kfr.log 2>/dev/null && [ ! -s $R/post_g/kx/blocks.map ] && POST=post_g bash $S/su4kfr_step3.sh $PKG $R "exp dd ver"
+  fi
+  [ -s $R/post_g/dd/k2.json ] && [ -s $R/post_g/dd/k0.json ]
+}
+p=0; pids=""
+for LV in $LVS; do
+  ( timeout $BUDGET bash -c "$(declare -f one); D=$D K=$K S=$S B=$B; one $LV $p" > $D/logs/chain${B}_L${LV}_link$LINK.out 2>&1; echo "level $LV link $LINK exit=$? $(date)" ) &
+  pids="$pids $!"; p=$(( p + 1 ))
+done
+wait $pids
+again=0
+for LV in $LVS; do
+  R=$D/runs/L$LV-$B
+  echo "== level $LV"; tail -25 $D/logs/chain${B}_L${LV}_link$LINK.out | cut -c1-300
+  if [ -s $R/post_g/dd/k2.json ] && [ -s $R/post_g/dd/k0.json ]; then echo "LEVEL_DONE $LV"; cat $R/post_g/dd/k2.json $R/post_g/dd/k0.json; tail -4 $R/post_g/dd/k2.verify 2>/dev/null | cut -c1-250
+  else again=1; fi
+done
+# stray workers of a stopped stage (kfr2's probes, sdpa) end with the job; the next link resumes from the saved states
+if [ $again -eq 1 ] && [ $LINK -lt $MAXLINK ]; then cd $S && sbatch -J ${SLURM_JOB_NAME:-su4ch} su4chain24.sb "$LVS" $B $(( LINK + 1 )) $BUDGET $MAXLINK | tail -1; fi
+echo "end $(date)"

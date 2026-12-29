@@ -1,0 +1,49 @@
+#!/bin/bash
+#SBATCH -A ACCOUNT -p preempt --nodes=1 --ntasks-per-node=1 --cpus-per-task=64 --mem=124G -t 00:59:00
+#SBATCH -o /path/to/scratch/BFSS/su4/logs/%x_%j.out
+# su4gram23.sb (2026-12-02): the SU(4) level-L Gram again with engine n23 (the purity fix of
+# open_coordinates.cpp: the (1 2 1) / (4 0 0) blocks), in links of under an hour on the preempt partition (shared and
+# compute were 22 h deep). A FRESH item cache per engine build (su4/item_cache_BUILD: no alias, nothing of an older
+# build), shared by the levels (a pair valued at L10 is read at L11); keys and rows: the payloads of runs/L<L>-x1/cache.
+# The Gram step is stopped after BUDGET seconds (its finished sectors and pairs are in the item cache); when no gram.bin
+# was written the script submits its own next link (at most MAXLINK). With gram.bin: the prepare payload sdp_x2max.bin.
+# The threads stay on one package (the largest set of this job's cores on one package).
+# usage: sbatch -J su4gL<L> su4gram23.sb LEVEL [BUILD n23] [LINK 1] [BUDGET 3180] [MAXLINK 6] [extra ENV=..]
+set -uo pipefail; ulimit -c 0
+module purge; module load slurm cpu/0.21.2a gcc/13.3.0/t46rsdv
+L=$1; B=${2:-n23}; LINK=${3:-1}; BUDGET=${4:-3180}; MAXLINK=${5:-6}; shift; shift 2>/dev/null; shift 2>/dev/null; shift 2>/dev/null; shift 2>/dev/null
+W=$HOME/su4bfss; D=/path/to/scratch/BFSS/su4; BIN=$D/bin/gram_bench.$B
+R=$D/runs/L$L-$B; IC=$D/item_cache_$B; OLD=$D/runs/L$L-x1
+[ -x $BIN ] || { echo "no $BIN"; exit 2; }
+mkdir -p $R/cache $IC; cd $R
+for f in $OLD/cache/keys_*_m*.bin $OLD/cache/rows_*.bin; do [ -f "$f" ] && cp -n "$f" $R/cache/; done
+export LD_LIBRARY_PATH=$W/deps/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH} LANG=C MQM_PROGRESS=1
+ALLOWED=$(grep -m1 Cpus_allowed_list /proc/self/status | cut -f2)
+read -r LIST TH < <(lscpu -p=CPU,SOCKET | grep -v '^#' | awk -F, -v a="$ALLOWED" '
+  BEGIN{n=split(a,r,","); for(i=1;i<=n;i++){m=split(r[i],b,"-"); lo=b[1]; hi=(m==2?b[2]:b[1]); for(c=lo;c<=hi;c++) ok[c]=1}}
+  ($1 in ok){l[$2]=(l[$2]==""?$1:l[$2]","$1); k[$2]++} END{best=-1; for(s in k) if(k[s]>best){best=k[s]; bs=s} print l[bs], best}')
+echo "start $(date) host $(hostname) level $L build $B link $LINK of at most $MAXLINK budget $BUDGET s binary $(md5sum < $BIN | cut -c1-12) allowed [$ALLOWED] using $TH cores extra [$*] dir $R item cache $IC ($(find $IC -type f | wc -l) files)"
+if [ ! -s $R/gram.bin ]; then
+  timeout $BUDGET numactl --physcpubind=$LIST env MQM_ITEM_CACHE=$IC MQM_STAGE_CACHE=$R/cache MQM_GRAM_STEP=1 MQM_SYM_THREADS=$TH OMP_NUM_THREADS=$TH \
+    MQM_KEYS_METHOD_FOR=X:7,psi:2=pivots "$@" MQM_STOP_AFTER=gram MQM_SAVE_GRAM=$R/gram.bin.part \
+    /usr/bin/time -v $BIN bfss N=4 $L $TH vacuum > $R/gram.$LINK.out 2> $R/gram.$LINK.err
+  rc=$?; echo "== gram link $LINK exit=$rc $(date)"
+  grep -hE "gram step" $R/gram.$LINK.out | cut -c1-400; grep -hE "Elapsed|Maximum res|terminated|what\(\)|read from the sector cache|degenerate" $R/gram.$LINK.err | cut -c1-250 | tail -8
+  grep -c "read from the sector cache" $R/gram.$LINK.err
+  if [ $rc -eq 0 ] && [ -s $R/gram.bin.part ]; then mv $R/gram.bin.part $R/gram.bin; else rm -f $R/gram.bin.part; fi
+fi
+echo "item cache now: $(find $IC -type f | wc -l) files"
+if [ -s $R/gram.bin ]; then
+  ls -la $R/gram.bin; md5sum $R/gram.bin
+  if [ ! -s $R/sdp_x2max.bin ]; then
+    numactl --physcpubind=$LIST env MQM_ITEM_CACHE=$IC MQM_STAGE_CACHE=$R/cache MQM_GRAM_STEP=1 MQM_SYM_THREADS=16 OMP_NUM_THREADS=16 MQM_KEYS_METHOD_FOR=X:7,psi:2=pivots \
+      MQM_LOAD_GRAM=$R/gram.bin MQM_PREPARE=x2:max MQM_SAVE_SDP=$R/sdp_x2max.bin /usr/bin/time -v $BIN bfss N=4 $L 16 vacuum > $R/prep.out 2> $R/prep.err
+    echo "prepare exit=$? $(date)"; cut -c1-250 $R/prep.out; grep -E "Elapsed|Maximum res" $R/prep.err; ls -la $R/sdp_x2max.bin
+  fi
+  echo "GRAM_DONE level $L"
+elif [ $LINK -lt $MAXLINK ]; then
+  cd $D/scripts && sbatch -J ${SLURM_JOB_NAME:-su4gL$L} su4gram23.sb $L $B $(( LINK + 1 )) $BUDGET $MAXLINK "$@" | tail -1
+else
+  echo "no gram.bin after $LINK links: stopping (MAXLINK)"
+fi
+echo "end $(date)"

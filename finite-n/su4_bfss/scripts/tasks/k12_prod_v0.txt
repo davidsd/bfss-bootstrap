@@ -1,0 +1,10 @@
+# k12_prod_v0 (2026-12-03): placeholder layout of the 11 h run (replaced after the smoke run): the four sectors above
+# 20,000 keys on two NUMA domains each (32 threads), then what the smoke run left
+2 58 Pi:1,X:4,psi:4
+2 58 X:6,psi:4
+2 58 Pi:1,X:7,psi:2
+2 58 Pi:2,X:5,psi:2
+1 40 X:3,psi:6
+1 40 X:9,psi:2
+1 40 Pi:2,X:2,psi:4
+1 24 Pi:3,X:3,psi:2;Pi:2,X:8;Pi:1,X:1,psi:6;Pi:4,X:4;X:12;Pi:4,X:1,psi:2;Pi:3,psi:4;psi:8;Pi:1,X:10;Pi:6;Pi:3,X:6

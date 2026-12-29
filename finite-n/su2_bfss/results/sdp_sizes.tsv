@@ -1,0 +1,7 @@
+level	relations	variables_before	variables	rows	largest	blocks
+14	all	37	32	9364	177	334
+14	multiplier cut	41	34	9349	177	330
+15	all	37	32	16050	426	394
+15	multiplier cut	41	34	16035	426	390
+16	multiplier cut, Gram row cut	80	59	32293	518	426
+16	the same without five Gram blocks	80	59	32263	518	421

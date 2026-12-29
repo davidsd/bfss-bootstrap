@@ -1,0 +1,97 @@
+.spin-root {
+  --spin-accent: #08796f;
+  --spin-line: #e1e7e5;
+  --spin-muted: #536367;
+  width: 100%;
+  min-width: 0;
+  color: #1c2529;
+  font: 400 14px/1.5 var(--sans, Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
+  font-variant-numeric: tabular-nums;
+  container: spin / inline-size;
+}
+.spin-root *, .spin-root *::before { box-sizing: border-box; }
+.spin-root [hidden] {display:none!important}
+.spin-root button {
+  appearance:none; border:0; border-radius:0; color:var(--spin-muted); background:none;
+  font:inherit; font-weight:500; cursor:pointer; margin:0; padding:0;
+  display:inline-flex; justify-content:center; align-items:center; gap:5px;
+}
+.spin-root button:hover, .spin-root button[aria-pressed=true] {color:var(--spin-accent)}
+.spin-root :focus-visible {outline:2px solid var(--spin-accent);outline-offset:3px}
+.spin-root button svg {width:18px;height:18px;display:block}
+.spin-head {
+  display:flex; align-items:center; gap:clamp(12px,3.8cqw,30px); border-bottom:1px solid var(--spin-line);
+}
+.spin-head button {height:44px;position:relative}
+.spin-head button[aria-pressed=true]::after {
+  content:''; position:absolute; height:2px; background:currentColor; bottom:-1px;left:0;right:0;
+}
+.spin-head button.spin-reset {margin-left:auto;font-size:13px}
+.spin-plot {min-width:0; width:100%; margin-top:9px}
+.spin-plot canvas {
+  display:block; width:100%; max-width:100%; touch-action:pan-y pinch-zoom;
+  cursor:ew-resize; -webkit-user-select:none; user-select:none;
+}
+.spin-key {
+  margin:12px auto 17px; display:flex; align-items:center; justify-content:center;
+  column-gap:20px; row-gap:6px; flex-wrap:wrap; font-size:12.5px; color:var(--spin-muted);
+}
+.spin-key > span { display:inline-flex; gap:7px; align-items:center; white-space:nowrap }
+.spin-key > span::before {
+  display:inline-block; content:''; width:8px; height:8px; border-radius:100%; background:#1c2529;
+}
+.spin-key > span:nth-child(2)::before {background:#1461a2}
+.spin-key > span:nth-child(3)::before {background:#cd5821;border-radius:0;transform:rotate(45deg)}
+.spin-key .spin-key-curve::before {width:18px; height:0; border-radius:0; border-top:1.5px dashed; background:none}
+.spin-key.spin-coincident span:not(:first-child){display:none}
+.spin-controls, .spin-ratio { display:flex; align-items:center; gap:14px }
+.spin-controls {padding:14px 0;border-top:1px solid var(--spin-line)}
+.spin-controls .spin-play {width:34px;height:34px;border-radius:50%;background:var(--spin-accent);color:white;flex:none}
+.spin-controls .spin-play:hover {background:#08534e;color:white}
+.spin-controls .spin-speed {
+  width:42px; height:30px; border:1px solid var(--spin-line); border-radius:5px; font-size:15px;
+}
+.spin-controls .spin-speed[aria-pressed=true] {background:#e7f5f3;border-color:#8dc2bd}
+.spin-ratio { min-width:0; flex:1; margin:0 0 0 8px }
+.spin-ratio > span {white-space:nowrap}
+.spin-ratio output {min-width:6.25ch;text-align:right;color:var(--spin-accent);font-weight:600}
+.spin-ratio input {
+  margin:0; padding:0; flex:1; width:100%; min-width:0; cursor:pointer; height:30px;
+  background:linear-gradient(to right, var(--spin-accent) var(--spin-fill), #d7e1e0 var(--spin-fill)) no-repeat center / 100% 3px;
+  appearance:none; border:0;
+}
+.spin-ratio input::-webkit-slider-thumb {
+  appearance:none; width:15px; height:15px; border-radius:50%; background:var(--spin-accent); border:2px solid white; box-shadow:0 0 0 1px #08796f;
+}
+.spin-ratio input::-moz-range-thumb {
+  width:12px; height:12px; border-radius:50%; background:var(--spin-accent); border:2px solid white; box-shadow:0 0 0 1px #08796f;
+}
+.spin-stats {
+  border-top:1px solid var(--spin-line); border-bottom:1px solid var(--spin-line);
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); padding:13px 0; color:var(--spin-muted);
+}
+.spin-stats > span {
+  display:flex;align-items:baseline;justify-content:center;white-space:nowrap;gap:12px;
+}
+.spin-stats > span + span {border-left:1px solid var(--spin-line)}
+.spin-stats b { font-weight:500; color:#1c2529 }
+.spin-note { font-size:13px;line-height:1.6;color:var(--spin-muted);margin-top:14px }
+.spin-note .katex, .spin-controls .katex {font-size:1.08em}
+@container spin (max-width:530px) {
+  .spin-head {font-size:12.5px;gap:clamp(10px,4cqw,20px)}
+  .spin-head button.spin-reset span {display:none}
+  .spin-key {font-size:12px;column-gap:14px}
+  .spin-key > span {gap:5px}
+  .spin-stats > span {flex-direction:column;align-items:center;gap:4px;justify-content:space-between}
+  .spin-stats {font-size:13px}
+  .spin-controls {gap:10px}
+  .spin-ratio {display:grid; grid-template-columns:1fr auto; gap:0 6px; font-size:13px}
+  .spin-ratio input {grid-column:1/-1;grid-row:2}
+  .spin-ratio output {grid-column:2;grid-row:1}
+}
+@container spin (max-width:325px) {
+  .spin-head {font-size:12px;gap:10px}
+  .spin-key {font-size:11px;column-gap:10px}
+  .spin-controls {gap:7px}
+  .spin-ratio {margin:0; font-size:12px}
+}

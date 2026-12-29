@@ -1,0 +1,24 @@
+name: hyperion-config
+version: '0.1.0.0'
+author: David Simmons-Duffin
+maintainer: dsd@caltech.edu
+license: BSD-3-Clause
+language: GHC2021
+
+ghc-options:
+- -Wall
+- -Wcompat
+- -Wincomplete-record-updates
+- -Wincomplete-uni-patterns
+- -Wredundant-constraints
+- -O2
+- -Wunused-packages
+
+dependencies:
+- base
+- containers
+- hyperion
+
+library:
+  source-dirs: src
+

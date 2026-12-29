@@ -1,0 +1,83 @@
+[     1.4 s] /path/to/scratch/BFSS/su4/runs/L11-n26/sdp_x2max.bin: 8011 keys, unit 0, 891 blocks [rss 0.05 GB, peak 0.05 GB]
+[     1.4 s] key growth 2g: {np.int64(0): np.int64(5), np.int64(1): np.int64(8), np.int64(2): np.int64(248), np.int64(3): np.int64(6), np.int64(4): np.int64(118), np.int64(5): np.int64(1007), np.int64(6): np.int64(21), np.int64(7): np.int64(110), np.int64(8): np.int64(2698), np.int64(10): np.int64(174), np.int64(11): np.int64(1770), np.int64(12): np.int64(13), np.int64(14): np.int64(1593), np.int64(16): np.int64(48), np.int64(17): np.int64(2), np.int64(20): np.int64(190)} [rss 0.05 GB, peak 0.05 GB]
+[    71.8 s]   kentries: kentries: 271319800 records (1175803 side), 891 blocks, max row 440, max key 8010 (70.3 s)
+[    77.8 s] entries: 271319800 records, 1175803 side records (1175803), from /path/to/scratch/BFSS/su4/runs/L11-n26/post4/ent [rss 0.84 GB, peak 2.87 GB]
+[    94.0 s] blocks made real: 271319800 records, rows 20792 [rss 13.30 GB, peak 26.56 GB]
+[   119.4 s] 7019 equality rows; observables x2 (1 keys), kinetic_per_component (1 keys) [rss 13.72 GB, peak 26.56 GB]
+[   146.6 s]   nullmodp: read 7020 x 8012, 6329170 entries, p 2147483647, 0.1 s; rref: rank 7020, 20.7 s; written: rank 7020, 992 free columns, 20.8 s in all; nullmodp_perm: column order /path/to/scratch/BFSS/su4/kfr2/order_mv2.txt: 7020 pivots, 992 free columns
+[   147.1 s] affine space mod p: 991 free directions (27.7 s) [rss 13.72 GB, peak 26.56 GB]
+[   165.8 s] common kernels: 278 rows (18.7 s) [rss 15.14 GB, peak 26.56 GB]
+[   170.5 s] lineality: 0 (4.7 s); free directions now 991 [rss 15.14 GB, peak 26.56 GB]
+[   181.6 s]   state saved (kernels and lineality)
+[   187.6 s]   probe 2g >= 20: exact basis of 18 vectors on 190 keys, entries up to 5374 bits
+[   197.2 s]   probe 1 round 0: 18 variables, 181 blocks, pdFEAS, value 1.000000e+00
+[   197.6 s]   probe 1 round 0: direction on 190 keys, integer entries up to 96834 bits
+[   201.4 s] probe 2g >= 20: direction accepted (18-dim (exact basis), support 190, 181 blocks), 190 keys, 477 rows projected (19.8 s) [rss 15.41 GB, peak 26.56 GB]
+[   209.4 s]   then: 0 kernel rows, 18 lineality; free directions 973; totals {'kernel_rows': 278, 'lineality': 18, 'recession': 1, 'recession_rows': 477}
+[   209.4 s]   state not saved (after direction 1): the last one is 39 s old
+[   213.1 s] probe 2g >= 20: none (empty, 3.7 s) [rss 15.51 GB, peak 26.56 GB]
+[   215.2 s] probe 2g >= 17: none (empty, 2.1 s) [rss 15.51 GB, peak 26.56 GB]
+[   220.6 s]   probe 2g >= 16: exact basis of 11 vectors on 48 keys, entries up to 69 bits
+[   443.7 s]   probe 2 round 0: 11 variables, 425 blocks, pdFEAS, value 1.000000e+00
+[   443.7 s]   probe 2 round 0: direction on 48 keys, integer entries up to 685 bits
+[   541.1 s] probe 2g >= 16: direction accepted (11-dim (exact basis), support 48, 425 blocks), 48 keys, 3418 rows projected (325.9 s) [rss 15.09 GB, peak 26.56 GB]
+[   554.1 s]   then: 0 kernel rows, 11 lineality; free directions 962; totals {'kernel_rows': 278, 'lineality': 29, 'recession': 2, 'recession_rows': 3895}
+[   554.1 s]   state not saved (after direction 2): the last one is 384 s old
+[   557.7 s] probe 2g >= 20: none (empty, 3.6 s) [rss 15.07 GB, peak 26.56 GB]
+[   561.3 s] probe 2g >= 17: none (empty, 3.6 s) [rss 15.07 GB, peak 26.56 GB]
+[   565.2 s] probe 2g >= 16: none (empty, 3.8 s) [rss 15.07 GB, peak 26.56 GB]
+[   594.6 s]   probe 2g >= 14: exact basis of 33 vectors on 1169 keys, entries up to 8115 bits
+[   622.8 s]   probe 3 round 0: 33 variables, 343 blocks, pdFEAS, value 1.000000e+00
+[   623.9 s]   probe 3 round 0: direction on 1169 keys, integer entries up to 43390 bits
+[   628.3 s] probe 2g >= 14: direction accepted (33-dim (exact basis), support 1169, 343 blocks), 1169 keys, 1479 rows projected (63.1 s) [rss 15.04 GB, peak 26.56 GB]
+[   634.2 s]   then: 0 kernel rows, 33 lineality; free directions 929; totals {'kernel_rows': 278, 'lineality': 62, 'recession': 3, 'recession_rows': 5374}
+[   634.2 s]   state not saved (after direction 3): the last one is 464 s old
+[   636.0 s] probe 2g >= 20: none (empty, 1.8 s) [rss 15.11 GB, peak 26.56 GB]
+[   637.7 s] probe 2g >= 17: none (empty, 1.7 s) [rss 15.11 GB, peak 26.56 GB]
+[   639.4 s] probe 2g >= 16: none (empty, 1.8 s) [rss 15.11 GB, peak 26.56 GB]
+[   641.1 s] probe 2g >= 14: none (empty, 1.6 s) [rss 15.11 GB, peak 26.56 GB]
+[   643.9 s]   probe 2g >= 12: exact basis of 6 vectors on 11 keys, entries up to 6 bits
+[   646.1 s]   probe 4 round 0: 6 variables, 163 blocks, pdOPT, value 1.000000e+00
+[   646.1 s]   probe 4 round 0: direction on 11 keys, integer entries up to 92 bits
+[   668.3 s] probe 2g >= 12: direction accepted (6-dim (exact basis), support 11, 163 blocks), 11 keys, 616 rows projected (27.3 s) [rss 14.02 GB, peak 26.56 GB]
+[   678.6 s]   then: 0 kernel rows, 11 lineality; free directions 918; totals {'kernel_rows': 278, 'lineality': 73, 'recession': 4, 'recession_rows': 5990}
+[   678.6 s]   state not saved (after direction 4): the last one is 508 s old
+[   682.1 s] probe 2g >= 20: none (empty, 3.4 s) [rss 13.97 GB, peak 26.56 GB]
+[   685.5 s] probe 2g >= 17: none (empty, 3.4 s) [rss 13.97 GB, peak 26.56 GB]
+[   688.9 s] probe 2g >= 16: none (empty, 3.4 s) [rss 13.97 GB, peak 26.56 GB]
+[   692.3 s] probe 2g >= 14: none (empty, 3.4 s) [rss 13.97 GB, peak 26.56 GB]
+[   695.7 s] probe 2g >= 12: none (empty, 3.4 s) [rss 13.97 GB, peak 26.56 GB]
+[   698.9 s] probe 2g >= 11: none (empty, 3.2 s) [rss 13.97 GB, peak 26.56 GB]
+[   701.9 s]   probe 2g >= 10: exact basis of 14 vectors on 161 keys, entries up to 170 bits
+[  1391.1 s]   probe 5 round 0: 14 variables, 379 blocks, pdFEAS, value 1.000000e+00
+[  1391.2 s]   probe 5 round 0: direction on 161 keys, integer entries up to 1467 bits
+[  1428.9 s] probe 2g >= 10: direction accepted (14-dim (exact basis), support 161, 379 blocks), 161 keys, 6127 rows projected (730.0 s) [rss 13.22 GB, peak 26.56 GB]
+[  1435.8 s]   then: 0 kernel rows, 14 lineality; free directions 904; totals {'kernel_rows': 278, 'lineality': 87, 'recession': 5, 'recession_rows': 12117}
+[  1435.8 s]   state not saved (after direction 5): the last one is 1265 s old
+[  1439.1 s] probe 2g >= 20: none (empty, 3.3 s) [rss 13.22 GB, peak 26.56 GB]
+[  1440.7 s] probe 2g >= 17: none (empty, 1.6 s) [rss 13.22 GB, peak 26.56 GB]
+[  1442.3 s] probe 2g >= 16: none (empty, 1.6 s) [rss 13.22 GB, peak 26.56 GB]
+[  1443.7 s] probe 2g >= 14: none (empty, 1.5 s) [rss 13.22 GB, peak 26.56 GB]
+[  1445.2 s] probe 2g >= 12: none (empty, 1.5 s) [rss 13.22 GB, peak 26.56 GB]
+[  1446.6 s] probe 2g >= 11: none (empty, 1.4 s) [rss 13.22 GB, peak 26.56 GB]
+[  1447.9 s] probe 2g >= 10: none (empty, 1.4 s) [rss 13.22 GB, peak 26.56 GB]
+[  1464.7 s] probe 2g >= 8: none (206-dim, support 5997 > --exact-support 2500: not probed (--num-max-vars 64), 16.7 s) [rss 13.22 GB, peak 26.56 GB]
+[  1483.5 s] probe 2g >= 7: none (206-dim, support 5997 > --exact-support 2500: not probed (--num-max-vars 64), 18.9 s) [rss 13.22 GB, peak 26.56 GB]
+[  1507.5 s] probe 2g >= 6: none (206-dim, support 5997 > --exact-support 2500: not probed (--num-max-vars 64), 24.0 s) [rss 13.22 GB, peak 26.56 GB]
+[  1548.2 s] probe 2g >= 5: none (206-dim, support 5997 > --exact-support 2500: not probed (--num-max-vars 64), 40.7 s) [rss 13.22 GB, peak 26.56 GB]
+[  1580.5 s] probe 2g >= 4: none (206-dim, support 5997 > --exact-support 2500: not probed (--num-max-vars 64), 32.3 s) [rss 13.22 GB, peak 26.56 GB]
+[  1612.6 s] probe 2g >= 3: none (206-dim, support 5997 > --exact-support 2500: not probed (--num-max-vars 64), 32.1 s) [rss 13.22 GB, peak 26.56 GB]
+[  1657.4 s] probe 2g >= 2: none (206-dim, support 5997 > --exact-support 2500: not probed (--num-max-vars 64), 44.8 s) [rss 13.22 GB, peak 26.56 GB]
+[  1699.7 s] probe 2g >= 1: none (206-dim, support 5997 > --exact-support 2500: not probed (--num-max-vars 64), 42.3 s) [rss 13.22 GB, peak 26.56 GB]
+[  1747.7 s] probe 2g >= 0: none (206-dim, support 5997 > --exact-support 2500: not probed (--num-max-vars 64), 48.0 s) [rss 13.22 GB, peak 26.56 GB]
+[  1747.7 s] done: {'kernel_rows': 278, 'lineality': 87, 'recession': 5, 'recession_rows': 12117}; 904 free directions, 586 blocks, 8397 rows [rss 13.22 GB, peak 26.56 GB]
+[  1747.7 s] NOT DECIDED, 2g >= 8: 206-dim on 5997 keys: not probed (its SDP has more than --num-max-vars 64 variables) [rss 13.22 GB, peak 26.56 GB]
+[  1747.7 s] NOT DECIDED, 2g >= 7: 206-dim on 5997 keys: not probed (its SDP has more than --num-max-vars 64 variables) [rss 13.22 GB, peak 26.56 GB]
+[  1747.7 s] NOT DECIDED, 2g >= 6: 206-dim on 5997 keys: not probed (its SDP has more than --num-max-vars 64 variables) [rss 13.22 GB, peak 26.56 GB]
+[  1747.7 s] NOT DECIDED, 2g >= 5: 206-dim on 5997 keys: not probed (its SDP has more than --num-max-vars 64 variables) [rss 13.22 GB, peak 26.56 GB]
+[  1747.7 s] NOT DECIDED, 2g >= 4: 206-dim on 5997 keys: not probed (its SDP has more than --num-max-vars 64 variables) [rss 13.22 GB, peak 26.56 GB]
+[  1747.7 s] NOT DECIDED, 2g >= 3: 206-dim on 5997 keys: not probed (its SDP has more than --num-max-vars 64 variables) [rss 13.22 GB, peak 26.56 GB]
+[  1747.7 s] NOT DECIDED, 2g >= 2: 206-dim on 5997 keys: not probed (its SDP has more than --num-max-vars 64 variables) [rss 13.22 GB, peak 26.56 GB]
+[  1747.7 s] NOT DECIDED, 2g >= 1: 206-dim on 5997 keys: not probed (its SDP has more than --num-max-vars 64 variables) [rss 13.22 GB, peak 26.56 GB]
+[  1747.7 s] NOT DECIDED, 2g >= 0: 206-dim on 5997 keys: not probed (its SDP has more than --num-max-vars 64 variables) [rss 13.22 GB, peak 26.56 GB]
+[  1748.8 s]   state saved (final)

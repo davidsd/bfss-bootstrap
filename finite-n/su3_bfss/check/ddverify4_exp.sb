@@ -1,0 +1,16 @@
+#!/bin/bash
+#SBATCH -A ACCOUNT -p shared --nodes=1 --ntasks-per-node=1 --cpus-per-task=32 --mem=32G -t 1:00:00
+#SBATCH -o /path/to/scratch/BFSS/su3/logs/%x_%j.out
+# ddverify4_exp.sb (2026-11-29): the check of one sdpa-dd solution in __float128 (elim/ddverify4.c:
+# one read per matrix; the first version, block by block, did not finish in 50 min):
+# X(x) rebuilt from xVec and tested positive definite, the dual residuals F_j.Y - c_j, Y tested, both values.
+# Reads the 85 GB cache once (pread per block and space). Output: the log and OUTDIR/k<k>.verify (its lines).
+# usage: sbatch -J ddvL12k0 ddverify4_exp.sb CACHE OUTDIR K
+set -u
+X=/path/to/scratch/BFSS/su3; C=$1; O=$2; K=$3
+[ -s $O/k$K.sol ] && [ -s $O/k$K.head ] && [ -s $C ] || { echo "missing inputs"; exit 3; }
+echo "start $(date) host $(hostname) job $SLURM_JOB_ID ddverify4 $(md5sum < $X/ddscan/ddverify4 | cut -c1-10) cache $C solution $O/k$K.sol"
+/usr/bin/time -f "  wall %e s, peak %M kB" $X/ddscan/ddverify4 $C $O/k$K.sol $O/k$K.head $SLURM_CPUS_PER_TASK | tee $O/k$K.verify
+grep -h "phase\|objVal\|feas.error\|relative gap" $O/k$K.result 2>/dev/null | head -8
+cat $O/k$K.json 2>/dev/null | cut -c1-600
+echo "end $(date)"

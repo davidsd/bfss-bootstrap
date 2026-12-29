@@ -1,0 +1,18 @@
+mqm-certificate 1
+kind infeasible
+sense minimize
+claimed -
+point vacuum/x2/minimize/-
+coordinates 1
+blocks 2
+block 0 1
+block 1 1
+F 0 0 0 -1 -1
+F 0 0 0 0 -1
+F 1 0 0 0 1
+equalities 0
+objective
+dual
+Y 0 0 0 1
+Y 1 0 0 2
+end

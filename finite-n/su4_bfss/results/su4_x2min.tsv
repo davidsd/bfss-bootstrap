@@ -1,0 +1,8 @@
+level	x2_min	K_at_x2_min	K_bracket	tip	solve
+5	0.193472299740	0.567850185260		corner	engine n26 own solve, SDPA-DD epsilonStar 1e-20 (scans/L5_tip.jsonl)
+6	0.221543695926	0.607650798740		corner	engine n26 own solve, epsilonStar 1e-20 (scans/L6_tip.jsonl)
+7	0.247570429920	0.577331884311		corner	engine n26 own solve, epsilonStar 1e-20 (scans/L7_tip.jsonl)
+8	0.254296946182	0.58285433	[0.582854266, 0.582854396]	rounded	engine n26 own solve, epsilonStar 1e-20 (scans/L8_tip.jsonl)
+9	0.258507330258	0.58168597	[0.581685280, 0.581686657]	rounded	engine n26 own solve, epsilonStar 1e-20 (scans/L9_tip.jsonl)
+10	0.264662551039	0.586905776		rounded	reduction route + sdpa-dd, gap 1.5e-18, ddverify4 passed (L10/x2min.*)
+11	0.272204283536	0.590420671		rounded	reduction route + sdpa-dd, gap 6.2e-17, ddverify4 passed (L11/x2min.*)

@@ -1,0 +1,6 @@
+ddrotate basis: from nt, 517 SDP blocks (sum n^2 2844270), 128 threads, 258.1 s; Jacobi sweeps at most 19; 0 values not positive definite
+  asymmetry of the given matrices (removed):   X 0.000e+00   Y 0.000e+00
+  condition number of X (plain):                      1.252e+24 (block 196)
+  equilibrated condition numbers, as given:   X 7.254e+14 (block 196)   Y 1.871e+15 (block 196)
+  equilibrated condition numbers, rotated:    X 1.036e+00 (block 55)   Y 1.036e+00 (block 55)
+  condition number of the pair's V (centrality):    1.081e+00 (block 1)

@@ -1,0 +1,26 @@
+#!/bin/bash
+#SBATCH -N 1 -n 1
+#SBATCH -o /path/to/scratch/BFSS/su2/logs/%x_%j.out
+# SU(2) runs, 2026-11-27: the numerical presolve (~/su2bfss/presolve/numpresolve.py: common kernels, lineality,
+# single-variable recession, decided by gap tests in 1,100-bit arithmetic) of an SDPA sparse export of the engine.
+# usage: sbatch -J name -p sharedq -c 8 --mem=16000M -t 04:00:00 presolve_sym.sb IN_DIR OUT_DIR [numpresolve options]
+#   IN_DIR holds problem_exact.dat-s and objective_constant.txt (the engine's frexport); OUT_DIR gets min/ and max/
+#   (each a directory for sv_sym.sb / svsolve.sh), presolve.log, presolve.json, vars.map, blocks.map.
+#   SELFTEST=1: IN_DIR is made first by selftest_gen.py (a planted problem; expected counts in its header);
+#   SELFTEST=newton: its second case (a direction that only the probe's refinement finds).
+# L16 (64 variables, 578 blocks, about 490 rows in the largest): a whole node, -p amdq --exclusive --mem=240G.
+ulimit -c 0
+source /etc/profile.d/modules.sh; module load anaconda3
+set -u
+W=$HOME/su2bfss/presolve; IN=$1; OUT=$2; shift 2
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+P=${SLURM_CPUS_PER_TASK:-$(nproc)}
+echo "start $(date) host $(hostname) cpus $P job ${SLURM_JOB_ID:-none} in $IN out $OUT tool $(md5sum < $W/numpresolve.py | cut -c1-12)"
+python3 -c "import gmpy2, numpy, sys; print('python', sys.version.split()[0], 'gmpy2', gmpy2.version(), 'mpfr', gmpy2.mpfr_version(), 'numpy', numpy.__version__)"
+[ "${SELFTEST:-0}" = 1 ] && python3 $W/selftest_gen.py $IN
+[ "${SELFTEST:-0}" = newton ] && python3 $W/selftest_gen.py $IN newton
+ls -la $IN/problem_exact.dat-s | cut -c20-
+/usr/bin/time -v python3 $W/numpresolve.py $IN/problem_exact.dat-s $OUT --procs $P "$@" 2> $OUT.time; rc=$?
+echo "exit=$rc"; grep -E "Elapsed|Maximum res|Traceback|Error" $OUT.time | head -5; [ $rc != 0 ] && tail -20 $OUT.time
+ls -la $OUT/min $OUT/max 2>/dev/null | cut -c20-
+echo "end $(date)"

@@ -1,0 +1,129 @@
+#!/bin/bash
+#SBATCH -A ACCOUNT -p compute --nodes=1 --ntasks-per-node=1
+#SBATCH -o /path/to/scratch/BFSS/su4/logs/%x_%j.out
+#SBATCH --signal=B:TERM@180
+# su4keys2a.sb (2026-12-04). TWO slots in one job, one engine process per CPU package (64 threads each on a compute node; a
+# partial allocation inside one package, as on debug, is split in halves). Each slot works through a queue of key
+# sectors, $R/queue_s<i>, one line "SECTOR|ENTRY|ENV|MODE" each (ENTRY = keys_<hash> of the sector's entry; ENV =
+# space-separated VAR=value for that sector only, or -; MODE = resume (an <ENTRY>.bin.ckpt must be there, else the line
+# is skipped) or fresh). The driver may append lines while the job runs. Build n51 checkpoints
+# (MQM_KEYS_CKPT=1, every MQM_KEYS_CKPT_SECONDS, default 3600): a resumed search gives the result of a search never
+# stopped. Before the slots start, the job waits up to SU4_GO_WAIT s (default 1800) for $R/go, which the driver writes
+# after copying the freshest checkpoints from the workstations; without it the checkpoints in place are used.
+# Clean stop: from SU4_STOP_AFTER s after the start (default: the limit minus 75 min) each slot is stopped right after its
+# next checkpoint, so the next job loses nothing; Slurm's TERM 180 s before the limit stops what is left. Claims of hosts
+# where no job of mine runs are removed at the start (as su4keys1c.sb). SU4_IC overrides the item cache (tests).
+# usage: sbatch -J su4k2<tag> -t HH:MM:SS [--cpus-per-task=128 --mem=243G] su4keys2a.sb LEVEL BUILD "ITEM0" "ITEM1" TAG
+#   ITEMi: the first queue line of slot i ("-": none).
+set -u; ulimit -c 0
+module purge; module load slurm cpu/0.21.2a gcc/13.3.0/t46rsdv
+L=$1; B=$2; ITEM0=$3; ITEM1=$4; TAG=$5
+W=$HOME/su4bfss; D=/path/to/scratch/BFSS/su4; BIN=$D/bin/gram_bench.$B
+IC=${SU4_IC:-$D/item_cache_L12}; R=$D/runs/L$L-keys/$TAG-${SLURM_JOB_ID:-0}
+[ -x $BIN ] || { echo "no $BIN"; exit 2; }
+mkdir -p $R $IC; cd $R
+T0=$(date +%s)
+export LD_LIBRARY_PATH=$W/deps/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH} LANG=C MQM_PROGRESS=1
+MF="X:7,psi:2=pivots;Pi:1,X:1,psi:6=pivots;Pi:1,X:4,psi:4=pivots;Pi:1,X:7,psi:2=pivots;Pi:2,X:2,psi:4=pivots;Pi:2,X:5,psi:2=pivots;Pi:3,X:3,psi:2=pivots;Pi:3,psi:4=pivots;Pi:4,X:1,psi:2=pivots;X:3,psi:6=pivots;X:6,psi:4=pivots;X:9,psi:2=pivots;psi:8=pivots"
+DG=""
+{ PR=$R/digest_probe; mkdir -p $PR; MQM_ITEM_CACHE=$PR MQM_STOP_AFTER=keys $BIN bfss N=4 2 1 vacuum > /dev/null 2>&1; DG=$(ls $PR | grep -E '^[0-9a-f]{64}$' | head -1); rm -rf $PR; }
+[ -n "$DG" ] || { echo "no engine digest"; exit 5; }
+C=$IC/$DG; mkdir -p $C
+MINE=$(squeue -h -u $USER -t R -o %N 2>/dev/null) && MYHOSTS=" $(echo "$MINE" | xargs -r -n1 scontrol show hostnames | sort -u | tr '\n' ' ')" || MYHOSTS=""
+for c in $C/*.claim; do
+  [ -f "$c" ] || continue; read -r h p < "$c"
+  if [ "$h" = "$(hostname)" ]; then
+    ! kill -0 "$p" 2>/dev/null && { echo "claim of the dead process $p removed ($(basename $c))"; rm -f "$c"; }
+  elif [ -n "$MYHOSTS" ] && [[ "$MYHOSTS" != *" $h "* ]]; then
+    echo "claim of $h (no job of mine runs there) removed ($(basename $c))"; rm -f "$c"
+  fi
+done
+# the two CPU sets: physical cores of the allowed set, grouped by package
+ALLOW=$(grep -m1 Cpus_allowed_list /proc/self/status | cut -f2)
+mapfile -t PK < <(lscpu -p=CPU,CORE,SOCKET | grep -v '^#' | awk -F, -v a="$ALLOW" '
+  BEGIN{n=split(a,r,","); for(i=1;i<=n;i++){m=split(r[i],b,"-"); lo=b[1]; hi=(m==2?b[2]:b[1]); for(c=lo;c<=hi;c++) ok[c]=1}}
+  ($1 in ok) && !($2 in seen){seen[$2]=1; s[$3]=s[$3] (s[$3]==""?"":",") $1; k[$3]++}
+  END{for (x in s) print x, k[x], s[x]}' | sort -n)
+if [ ${#PK[@]} -ge 2 ]; then
+  read -r _ N0 CPU0 <<< "${PK[0]}"; read -r _ N1 CPU1 <<< "${PK[1]}"
+else
+  read -r _ N CPUS <<< "${PK[0]}"; IFS=, read -ra A <<< "$CPUS"; h=$(( ${#A[@]} / 2 ))
+  N0=$h; CPU0=$(IFS=,; echo "${A[*]:0:h}"); N1=$(( ${#A[@]} - h )); CPU1=$(IFS=,; echo "${A[*]:h}")
+fi
+(( N0 >= 1 && N1 >= 1 )) || { echo "refusing: cannot split [$ALLOW] in two"; exit 64; }
+for i in 0 1; do q=$R/queue_s$i; [ -f $q ] || { v=ITEM$i; [ "${!v}" != "-" ] && echo "${!v}" > $q || : > $q; }; done
+LIM=$(squeue -h -j ${SLURM_JOB_ID:-0} -o %l 2>/dev/null | awk -F'[-:]' '{if(NF==4)print $1*86400+$2*3600+$3*60+$4; else if(NF==3)print $1*3600+$2*60+$3; else if(NF==2)print $1*60+$2}')
+STOP_AFTER=${SU4_STOP_AFTER:-$(( ${LIM:-3600} - 4500 ))}
+export MQM_KEYS_CKPT=1 MQM_KEYS_CKPT_SECONDS=${MQM_KEYS_CKPT_SECONDS:-3600}
+echo "start $(date) host $(hostname) level $L build $B binary $(md5sum < $BIN | cut -c1-12) dir $R cache $C ($(ls $C | grep -c '^keys_.*bin$') key entries, $(ls $C | grep -c claim) claims, $(ls $C | grep -c 'ckpt$') checkpoints) slot0 $N0 cores [$CPU0] slot1 $N1 cores [$CPU1] limit ${LIM:-?} s, clean stop from $STOP_AFTER s, checkpoints every $MQM_KEYS_CKPT_SECONDS s"
+GW=${SU4_GO_WAIT:-1800}
+while [ ! -f $R/go ] && (( $(date +%s) - T0 < GW )); do sleep 10; done
+[ -f $R/go ] && echo "go $(date): $(cat $R/go)" || echo "no go file after $GW s: resuming the checkpoints in place ($(date))"
+
+declare -a TP=("" "") LINE=(0 0) ITEM=("" "") NCK=("" "") DONE=(0 0) STOPPED=(0 0) RUNS=(0 0)
+start_next() {  # slot i: the next usable queue line, if any
+  local i=$1 cpus n sec ent envs mode O e
+  [ $i = 0 ] && { cpus=$CPU0; n=$N0; } || { cpus=$CPU1; n=$N1; }
+  while :; do
+    local l=$(sed -n "$(( LINE[i] + 1 ))p" $R/queue_s$i)
+    [ -n "$l" ] || { TP[i]=""; return 1; }
+    LINE[i]=$(( LINE[i] + 1 ))
+    IFS='|' read -r sec ent envs mode <<< "$l"
+    if [ -f $C/$ent.bin ]; then echo "slot $i: $sec ($ent) is already in the cache, skipped"; continue; fi
+    if [ "$mode" = resume ] && [ ! -f $C/$ent.bin.ckpt ]; then echo "slot $i: $sec: no $ent.bin.ckpt, skipped (mode resume)"; continue; fi
+    RUNS[i]=$(( RUNS[i] + 1 )); O=$R/s$i-${RUNS[i]}; mkdir -p $O
+    e=(); [ "$envs" != "-" ] && read -ra e <<< "$envs"
+    echo "slot $i: $(date) $sec ($ent, $mode, ${envs}) on $n threads -> $O; settings: $(env ${e[@]+"${e[@]}"} | grep -E "^MQM_(STALL_POINTS|TAIL_AFTER_EMPTY|TAIL_FROM_START|NO_POINTS|NO_TAIL_TRIGGER|MAX_DRAWS_FACTOR|KEYS_CKPT|KEYS_CKPT_SECONDS|POOL_FACTOR|ECHELON|FAMILY_[A-Z_]+)=" | sort | tr "\n" " ")"
+    env ${e[@]+"${e[@]}"} MQM_ITEM_CACHE=$IC MQM_KEYS_FILL=largest MQM_KEYS_SECTORS="$sec" MQM_KEYS_METHOD_FOR="$MF" MQM_KEYS_PHASES=1 MQM_MAX_DRAWS_FACTOR=400 \
+      MQM_SYM_THREADS=$n OMP_NUM_THREADS=$n taskset -c $cpus /usr/bin/time -v $BIN bfss N=4 $L $n vacuum > $O/keys.out 2> $O/keys.err &
+    TP[i]=$!; ITEM[i]="$sec|$ent|$O"; NCK[i]=""
+    return 0
+  done
+}
+engine_of() { pgrep -P ${TP[$1]} 2>/dev/null | head -1; }
+stop_slot() {  # stop slot i's engine; its checkpoint on disk stays (written by rename)
+  local i=$1 G; G=$(engine_of $i)
+  [ -n "$G" ] || return 0
+  kill -TERM $G; sleep 5; kill -KILL $G 2>/dev/null
+  for c in $C/*.claim; do [ -f "$c" ] && read -r h p < "$c" && [ "$h" = "$(hostname)" ] && [ "$p" = "$G" ] && rm -f "$c" && echo "slot $i: claim $(basename $c) removed"; done
+  wait ${TP[$i]} 2>/dev/null; STOPPED[i]=1
+}
+report() {  # slot i's item that ended
+  local i=$1 sec ent O; IFS='|' read -r sec ent O <<< "${ITEM[i]}"
+  echo "slot $i: $sec ended $(date); $(grep -hE 'Maximum res|Elapsed' $O/keys.err | tr -s ' \t' ' ' | tr '\n' ';')"
+  grep -hE "keys: fill: sector .* rank|pivots done|claimed elsewhere|resumed from|checkpoint NOT|what\(\)|terminate" $O/keys.err | cut -c1-420
+  grep -hE "^pivots r=.*kept [0-9]+, draws" $O/keys.err | tail -1 | cut -c1-300
+  echo "slot $i: checkpoints written $(grep -c "checkpoint written" $O/keys.err); entry $([ -f $C/$ent.bin ] && echo SAVED || echo 'not saved'); ckpt $([ -f $C/$ent.bin.ckpt ] && echo kept || echo none)"
+}
+finish() {
+  echo "== TERM $(date): the limit is near"
+  for i in 0 1; do [ -n "${TP[i]}" ] && { stop_slot $i; report $i; }; done
+  echo "end $(date)"; exit 0
+}
+trap finish TERM
+for i in 0 1; do start_next $i || echo "slot $i: nothing to run"; done
+while :; do
+  now=$(( $(date +%s) - T0 )); live=0
+  for i in 0 1; do
+    [ -n "${TP[i]}" ] || continue
+    G=$(engine_of $i); O=${ITEM[i]##*|}
+    if [ -n "$G" ]; then
+      live=1
+      echo "$(date +%s) $(date +%H:%M:%S) pid $G $(ps -p $G -o rss=,nlwp=,pcpu= | awk '{printf "rss %.2f GB thr %s cpu %s", $1/1048576, $2, $3}')" >> $O/rss.log
+      if (( now >= STOP_AFTER )); then
+        k=$(grep -c "checkpoint written" $O/keys.err)
+        if [ -z "${NCK[i]}" ]; then NCK[i]=$k; echo "slot $i: clean stop armed at $(date) ($k checkpoints so far)"
+        elif (( k > NCK[i] )); then echo "slot $i: stopped after checkpoint $k ($(date))"; stop_slot $i; report $i; TP[i]=""; fi
+      fi
+    elif kill -0 ${TP[i]} 2>/dev/null; then live=1  # starting up or exiting
+    else
+      wait ${TP[i]}; rc=$?; echo "slot $i: exit=$rc"; report $i; TP[i]=""
+      IFS='|' read -r _ ent _ <<< "${ITEM[i]}"
+      if [ $rc = 0 ] && [ -f $C/$ent.bin ] && (( now < STOP_AFTER )); then start_next $i && live=1; fi
+    fi
+  done
+  (( live )) || break
+  sleep 30 & wait $!
+done
+echo "cache: $(ls $C | grep -c '^keys_.*bin$') key entries, $(ls $C | grep -c claim) claims, checkpoints: $(ls $C/*.ckpt 2>/dev/null | xargs -r -n1 basename | tr '\n' ' ')"
+echo "end $(date)"

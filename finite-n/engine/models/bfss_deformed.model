@@ -1,0 +1,123 @@
+# Deformed BFSS: H' = H - n.X.G with a fixed unit vector n = e1, which breaks Spin(9) to Spin(8); states in the gauge
+# adjoint (spin 1 at N = 2), with the projected supercharges Pminus Q, Pminus = (1 - Gamma(n))/2. The required run is
+# N = 2.
+#
+# Sources (old repository bfss_packed_bootstrap, commit 08e1623, read with git show):
+#   src/bfss_packed/models/bfss_su2_deformed.py   H' (the deformation terms), PMINUS, the states bps_adjoint and
+#                                                 energy_island, the presets bps_L<L> and island_L<L>, K0 attached
+#   src/bfss_packed/models/bfss_su2.py and bfss_sun.py   the BFSS letters, terms and SU(N) units (as bfss.model)
+#   docs/design/DISCRETE_SYMMETRIES.md 1           K0 on the deformed model
+#
+# Units: those of bfss.model. At N = 2 the components are bfss_su2.py's (X_A = X_a, Pi_A = Pi_a / 2, psi_A = psi_a), and
+# bfss_su2_deformed.py's -n_I X^I_a G_a is -1/2 n[I] X[I, a] G[a] here (X^I_a G_a = 1/2 Tr(X^I G)).
+#
+# Conventions that differ from the old file:
+#   - The old PMINUS is a 16 x 16 matrix in the old spinor chart (Gamma^1 = -I_8 x sigma_x there). Here it is the
+#     closed form (1 - n.Gamma)/2 of docs/MODEL_FORMAT.md 10.5, which is the same projector in any chart.
+#   - The deformation is written with the operator G (docs/MODEL_FORMAT.md 10.9). The old terms
+#     -n_I eps-hat_abc X^I_a X^J_b Pi^J_c + 1/2 n_I eps-hat_abc X^I_a psi_b psi_c are -n_I X^I_a G_a, with every
+#     Weyl-ordering correction zero (it contracts delta with eps).
+#   - "gauge spin 1" is written "gauge adjoint" (docs/MODEL_FORMAT.md 10.11). The old state symmetry is the stabilizer
+#     of the vector n, Spin(8); the old energy-island state has an explicitly empty annihilator set and eigen rows at
+#     E = theta.
+#   - The second closure, {Qm, Qm} = -2 Pminus Hprime, is docs/DESIGN.md 6.1's relation; Qm = Pminus Q is declared
+#     only for it.
+#
+# Symmetries:
+#   - marked old (docs/MODEL_FORMAT.md 10.12), besides Spin(8) (the stabilizer of n), the gauge factor and fermion
+#     parity: K0, attached to the old model (bfss_su2_deformed.py line 65, clifford_reality=base.K0_REALITY);
+#   - not old: the sign gradings (the presets set gradings="off", bfss_su2_deformed.py lines 75 and 84), a new default
+#     of docs/DESIGN.md 5.6; C (L -> -L^T), a gauge rotation at N = 2.
+#
+# Checked by hand (no program run):
+#   - the deformation terms against bfss_su2_deformed.py, at N = 2;
+#   - {Q, Q} = -2 delta H - Gamma^K X^K G (bfss.model) gives {Pminus Q, Pminus Q} = -2 Pminus Hprime: Pminus Gamma^K
+#     Pminus = 0 for K != 1 (Gamma^K anticommutes with Gamma^1), Pminus Gamma^1 Pminus = -Pminus, and H = Hprime +
+#     1/2 n.X.G; the derivation uses only the Clifford relations, so it holds for either orientation of the module;
+#   - K0 maps Hprime to Hprime (X and G both change sign), Q to -Q, Pminus to itself.
+model bfss_deformed
+
+parameter N : integer
+parameter theta : rational                # the scanned energy of the state energy_island
+
+group spin  : Spin(9) role=global
+group gauge : SU(N)   role=gauge
+rep V = spin.vector
+rep S = spin.spinor                       # real, 16 components
+rep A = gauge.adjoint
+
+letter X   : boson   real rep=(V, A) weight=2 dagger=+1
+letter Pi  : boson   real rep=(V, A) weight=4 dagger=-1
+letter psi : fermion real rep=(S, A) weight=3 dagger=+1
+
+bracket X Pi = 1
+bracket Pi X = -1
+bracket psi psi = 2
+
+tensor n[I: V] = { [1]: 1 }
+tensor Pminus[al: S, be: S] = 1/2 delta[al, be] - 1/2 n[I] Gamma[I](al, be)
+
+operator Q[al: S] odd antihermitian = - Gamma[I](al, be) Tr(Pi[I] psi[be])
+    + 1/4 GammaAS[I, J](al, be) Tr(X[I] X[J] psi[be])
+
+operator H even hermitian = - Tr(Pi[I] Pi[I])
+    - 1/16 Tr(X[I] X[J] X[I] X[J])
+    + 1/16 Tr(X[I] X[I] X[J] X[J])
+    - 1/8 Gamma[I](al, be) Tr(psi[al] X[I] psi[be])
+    + 1/8 Gamma[I](al, be) Tr(psi[al] psi[be] X[I])
+
+operator G[a: A] even hermitian = Tr([X[J], Pi[J]] Dual[a])
+    - 1/2 Tr(psi[ga] psi[ga] Dual[a])
+
+operator Hprime even hermitian = H - 1/2 n[I] X[I, a] G[a]
+
+operator Qm[al: S] odd antihermitian = Pminus[al, be] Q[be]
+
+# The Spin(8) generators (the stabilizer of n): the Spin(9) rotations of bfss.model projected on the plane orthogonal
+# to n. They license the old engine's global_one_sided rows (state `support singlet`); step 1 certifies them.
+tensor P8[I: V, J: V] = delta[I, J] - n[I] n[J]
+operator Jrot[I: V, K: V] even antihermitian = Tr(X[I] Pi[K]) - Tr(X[K] Pi[I])
+    - 1/8 GammaAS[I, K](al, be) Tr(psi[al] psi[be])
+operator J8[I: V, K: V] even antihermitian = P8[I, I2] P8[K, K2] Jrot[I2, K2]
+
+hamiltonian Hprime
+supercharges Q
+gauge_generators G
+global_generators J8
+
+closure {Q[al], Q[be]} = -2 delta[al, be] H - Gamma[K](al, be) X[K, a] G[a]
+closure {Qm[al], Qm[be]} = -2 Pminus[al, be] Hprime
+
+symmetry fermion_parity
+symmetry gradings solve
+symmetry antiunitary K0 old { X: -1 * delta(V), Pi: -1 * delta(V), psi: +1 * identity(S) }
+symmetry charge_conjugation { X: -transpose, Pi: -transpose, psi: -transpose }
+
+observable x2 = 1/(18 N^2) Tr(X[I] X[I])
+observable p = 2/(9 N^2) Tr(Pi[I] Pi[I])
+observable kinetic_per_component = - 1/(9 N^2) Tr(Pi[I] Pi[I])
+observable x4 = 1/(324 N^3) Tr(X[I] X[I] X[J] X[J])
+observable energy = Hprime                # the old energy observable is Hprime; the others keep BFSS units
+
+state bps_adjoint {                       # old presets bps_L<L>: ward, ward_one_sided, annihilation, global_one_sided
+  gauge adjoint
+  subgroup Spin8 = stabilizer(n)
+  support singlet
+  preserved Pminus Q
+  energy zero
+}
+
+state vacuum {                            # the gauge-singlet vacuum: on gauge
+  gauge singlet                           # singlets G = 0, so Hprime = H and {Q, Q} = -2 Hprime; every Q preserved at
+  subgroup Spin8 = stabilizer(n)          # E = 0, Spin(8) (the stabilizer of n) on the support
+  support singlet
+  preserved Q
+  energy zero
+}
+
+state energy_island {                     # old presets island_L<L>: hamiltonian, annihilation (eigen), global_one_sided
+  gauge adjoint
+  subgroup Spin8 = stabilizer(n)
+  support singlet
+  energy eigen theta
+}

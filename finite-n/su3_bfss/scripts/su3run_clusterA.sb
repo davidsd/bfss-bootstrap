@@ -1,0 +1,89 @@
+#!/bin/bash
+#SBATCH -A ACCOUNT --nodes=1 --ntasks-per-node=1
+#SBATCH -o /path/to/scratch/BFSS/su3/logs/%x_%j.out
+# 2026-11-25: SU(3) BFSS (bfss N=3, vacuum) at LEVEL on cluster A with the merged engine (~/su3bfss/bin):
+# keys and rows into the stage cache R/cache (per-sector and per-row items in the shared item cache: a restart continues),
+# the Gram in key coordinates (PROJ=0 rule for N=3) saved to R/gram.bin (read back if there), then the (x2, K) scan's
+# reductions once and the exact export for GPU SDPB (MQM_SCAN_EXPORT: problem_exact.dat-s, objective_{x,y}.txt in R/scan144).
+# R = $D/runs/L<LEVEL>-<TAG>. ROWS_FILE=<rows payload> loads the relations (L13 takes L12's); EXTRA="A=1 B=2" adds env.
+# FILL=1 (a whole compute node, 2 x 64 cores): first FILLERS keys fillers (MQM_KEYS_FILL=largest, engine m8+; default 8 x
+# 16 threads, one per NUMA node) share the uncached key sectors, then the run itself on package 0 with 64 threads.
+# usage: sbatch -J su3L<L> -p shared -c 64 --mem=..G -t .. su3run_clusterA.sb LEVEL TAG
+#        FILL=1 sbatch -J su3L<L> -p compute -c 128 --mem=240G -t .. su3run_clusterA.sb LEVEL TAG
+set -uo pipefail
+module purge; module load slurm cpu/0.21.2a gcc/13.3.0/t46rsdv
+W=$HOME/su3bfss; D=/path/to/scratch/BFSS/su3; L=$1; TAG=$2
+# from L12 the rows stage goes through the multi-node driver (su3rows_clusterA.sb: fill passes on every node that runs
+# it, then the payload; 2026-11-25); ROWS_DRIVER=0: this script's own path below
+if [ "$L" -ge 12 ] && [ "${ROWS_DRIVER:-1}" = 1 ]; then exec bash $HOME/su3bfss/su3rows_clusterA.sb "$@"; fi
+BIN=${BIN:-$W/bin/gram_bench.e8}; TH=${SLURM_CPUS_PER_TASK:-4}; R=$D/runs/L$L-$TAG; S=$R/scan144
+mkdir -p $R/cache $S $D/item_cache
+export LD_LIBRARY_PATH=$W/deps/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH} LANG=C MQM_PROGRESS=1 MQM_KEYS_PHASES=1 MQM_SYM_THREADS=$TH OMP_NUM_THREADS=$TH
+# The item cache has a folder per engine digest (a build's sources): a 1-second level-2 run in an empty folder names this
+# binary's; key sectors relayed from other hosts (keys_relay/L<L>: the same entry names in every build) are copied in.
+PR=$D/digest_probe/$$; mkdir -p $PR; MQM_ITEM_CACHE=$PR MQM_STOP_AFTER=keys $BIN bfss N=3 2 1 vacuum > /dev/null 2>&1
+DG=$(ls $PR | head -1); rm -rf $PR; [ -n "$DG" ] || { echo "no engine digest from $BIN"; exit 5; }
+mkdir -p $D/item_cache/$DG; [ -d $D/keys_relay/L$L ] && cp -n $D/keys_relay/L$L/keys_*.bin $D/item_cache/$DG/ 2>/dev/null
+echo "engine digest $DG: $(ls $D/item_cache/$DG | grep -c '^keys_.*bin$') key entries in its item cache"
+export MQM_ITEM_CACHE=$D/item_cache MQM_STAGE_CACHE=$R/cache MQM_GRAM_STEP=1 MQM_MAX_DRAWS_FACTOR=${MQM_MAX_DRAWS_FACTOR:-400}  # su2: L16 died at 180 of 181 on the default 40
+# From L12 the run stops after the rows (STOP=rows; STOP=none runs on): the elimination there (~34,000 x 37,500 at SU(3)
+# L12) is beyond a dense RREF a prime with a prime a thread (~10 GB each), and goes its own way. ROWS_PARTIAL: a multiplier
+# space short of its rank by at most that fraction is accepted (fewer relations: a weaker, still valid relaxation; su2 at
+# SU(2) L16 used 0.01).
+STOP=${STOP:-$([ "$L" -ge 12 ] && echo rows || echo none)}; [ "$STOP" != none ] && export MQM_STOP_AFTER=$STOP
+export MQM_ROWS_ACCEPT_PARTIAL=${ROWS_PARTIAL:-0.01}
+[ -n "${ROWS_FILE:-}" ] && { [ -f "$ROWS_FILE" ] || { echo "no $ROWS_FILE"; exit 4; }; export MQM_LOAD_ROWS=$ROWS_FILE; }
+if [ -f $R/gram.bin ]; then G="MQM_LOAD_GRAM=$R/gram.bin"; else G="MQM_SAVE_GRAM=$R/gram.bin"; fi
+echo "start $(date) host $(hostname) level $L tag $TAG threads $TH binary $(md5sum < $BIN | cut -c1-12) $G rows ${ROWS_FILE:-stage cache} extra [${EXTRA:-}] stop $STOP partial $MQM_ROWS_ACCEPT_PARTIAL dir $R"
+lscpu | grep -E "^Model name|^Socket|^Core|^NUMA node\(s\)"
+PIN=""
+if [ "${FILL:-0}" = 1 ]; then
+  # FILLERS key fillers (default 8 = one per NUMA node of a 2 x 64-core EPYC node in NPS4), TH/FILLERS threads each,
+  # all in the largest-first order: the claims make them one queue, the biggest sectors first
+  NF=${FILLERS:-8}; FT=$(( TH / NF )); NN=$(lscpu -p=NODE | grep -v '^#' | sort -un | wc -l)
+  echo "fill: $NF fillers x $FT threads over $NN NUMA nodes, order largest"
+  declare -a FP FN
+  filler() {  # filler $1 on NUMA node $2, log suffix $3; its pid (the time process, gram_bench's parent) in FP[$1]
+    numactl --cpunodebind=$2 --membind=$2 env MQM_KEYS_FILL=largest MQM_SYM_THREADS=$FT OMP_NUM_THREADS=$FT \
+      /usr/bin/time -v $BIN bfss N=3 $L $FT vacuum > $R/fill_$1$3.out 2> $R/fill_$1$3.err &
+    FP[$1]=$!; FN[$1]=$2
+  }
+  for q in $(seq 0 $((NF - 1))); do
+    filler $q $(( q % NN )) ""
+    sleep 20  # each filler past the characters before the next starts (the claims then order them)
+  done
+  # Every 2 min: sectors relayed from other hosts (keys_relay/L<L>, pushed by a relay) are copied in; a filler
+  # whose claimed sector arrived that way is stopped (claim re-checked after 5 s: a filler removes its claim right after
+  # writing its entry) and replaced on its NUMA node by a new one, which takes the next open sector or exits.
+  restarts=0
+  while :; do
+    alive=0; for q in "${!FP[@]}"; do kill -0 ${FP[$q]} 2>/dev/null && alive=1; done; [ $alive = 1 ] || break
+    sleep 120
+    [ -d $D/keys_relay/L$L ] && cp -n $D/keys_relay/L$L/keys_*.bin $D/item_cache/$DG/ 2>/dev/null
+    for c in $D/item_cache/$DG/keys_*.bin.claim; do
+      [ -e "$c" ] && [ -f "${c%.claim}" ] || continue
+      sleep 5; [ -e "$c" ] || continue
+      read -r h p < "$c" || continue; [ "$h" = "$(hostname)" ] || continue
+      pp=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' '); [ -n "$pp" ] || continue
+      for q in "${!FP[@]}"; do
+        [ "${FP[$q]}" = "$pp" ] || continue
+        echo "$(date +%H:%M) $(basename ${c%.claim}) arrived by relay: filler $q (pid $p) stopped, restarted on node ${FN[$q]}"
+        kill $p; wait ${FP[$q]} 2>/dev/null; rm -f "$c"; restarts=$((restarts + 1)); filler $q ${FN[$q]} ".r$restarts"
+      done
+    done
+  done
+  wait; echo "fill done $(date): $(ls $D/item_cache/$DG | grep -c '^keys_.*bin$') key entries"
+  cp -n $D/keys_relay/L$L/keys_*.bin $D/item_cache/$DG/ 2>/dev/null
+  grep -hE "^keys: fill: sector|item cache filled|^pivots done|Elapsed|Maximum res" $R/fill_*.err | cut -c1-260
+  nodes_of() { lscpu -p=SOCKET,NODE | grep -v '^#' | awk -F, -v s=$1 '$1==s{print $2}' | sort -un | paste -sd, ; }
+  N0=$(nodes_of 0); TH=$(( TH / 2 )); export MQM_SYM_THREADS=$TH OMP_NUM_THREADS=$TH; PIN="numactl --cpunodebind=$N0"  # memory local first, not bound: the L12 rows may need more than a package's ~124 GB
+fi
+$PIN env ${EXTRA:-} $G MQM_PREPARE=x2:max MQM_SOLVE=1 MQM_SOLVE_DIR=$S MQM_SCAN=x2,kinetic_per_component,144,1 \
+  MQM_SCAN_CACHE=$S/scan.jsonl MQM_SCAN_EXPORT=1 MQM_SOLVE_EXACT_DIGITS=60 MQM_SOLVE_EXTERNAL=1 MQM_SOLVE_RANDOM_RANK=1 \
+  MQM_PROBE_GRADED=1 MQM_PROBE_PRIMES=80 /usr/bin/time -v $BIN bfss N=3 $L $TH vacuum > $S/scan.out 2> $S/scan.err
+echo "exit=$? $(date)"
+grep -hE "^keys: [0-9]|^rows: [0-9]+ (sectors read|multiplier spaces|rows evaluated)|PARTIAL|MQM_STOP_AFTER|elimination before|^gram: |random rank|reduce:|exact write" $S/scan.err | cut -c1-240; ls -la $R/cache
+grep -hE "gram step|^prepare|^elimination|^solve" $S/scan.out | cut -c1-330
+grep -hE "Elapsed|Maximum res" $S/scan.err
+ls -la $S
+echo "end $(date)"

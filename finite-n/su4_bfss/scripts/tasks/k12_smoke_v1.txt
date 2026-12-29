@@ -1,0 +1,13 @@
+# k12_smoke_v1 (2026-12-03): SU(4) L12 key sectors, smoke run of su4keys12.sb on one node (59 min).
+# ND VLIM_GB labels: 16 threads a task; the sectors below 6,000 keys first, then the three around 10,000 (not expected
+# to finish in the hour: their progress lines and memory are what is read)
+1 24 Pi:3,X:3,psi:2
+1 24 Pi:2,X:8
+1 24 Pi:1,X:1,psi:6
+1 16 Pi:4,X:4
+1 16 X:12
+1 16 Pi:4,X:1,psi:2;Pi:3,psi:4;psi:8;Pi:1,X:10;Pi:6;Pi:3,X:6
+1 16 X:2;Pi:2;X:1,psi:2;X:4;Pi:1,X:1,psi:2;Pi:2,X:2;X:3,psi:2;X:6;psi:4;Pi:1,X:3,psi:2;Pi:1,psi:4;Pi:2,X:1,psi:2;Pi:2,X:4;Pi:4;X:2,psi:4;X:5,psi:2;X:8;Pi:1,X:2,psi:4;Pi:1,X:5,psi:2;Pi:1,X:8;Pi:2,X:3,psi:2;Pi:2,X:6;Pi:2,psi:4;Pi:3,X:1,psi:2;Pi:4,X:2;X:1,psi:6;X:10;X:4,psi:4;X:7,psi:2;
+1 40 Pi:2,X:2,psi:4
+1 40 X:9,psi:2
+1 40 X:3,psi:6

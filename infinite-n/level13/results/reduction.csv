@@ -1,0 +1,40 @@
+step,kind,rows_removed,variables_removed,variables,rows,largest_block
+0,start,0,0,8243,10392,668
+1,projection,4,0,8243,10388,668
+2,projection,15,0,8243,10373,667
+3,projection,20,0,8243,10353,667
+4,projection,49,0,8243,10304,663
+,common kernel,172,0,8243,10132,645
+5,projection,208,4,8239,9924,634
+6,projection,60,3,8236,9864,634
+7,flat directions,0,4,8232,9864,634
+8,projection,178,1,8231,9686,623
+9,flat directions,0,1,8230,9686,623
+10,projection,21,6,8224,9665,621
+11,projection,44,15,8209,9621,621
+12,projection,41,1,8208,9580,621
+13,projection,1175,1,8207,8405,529
+14,flat directions,0,24,8183,8405,529
+15,projection,250,4,8179,8155,524
+16,projection,144,2,8177,8011,524
+17,projection,73,9,8168,7938,524
+18,projection,48,1,8167,7890,524
+19,projection,24,1,8166,7866,524
+20,projection,927,1,8165,6939,480
+21,flat directions,0,75,8090,6939,480
+22,projection,16,1,8089,6923,480
+23,flat directions,0,9,8080,6923,480
+24,projection,40,1,8079,6883,480
+25,flat directions,0,8,8071,6883,480
+26,projection,2152,1,8070,4731,321
+27,flat directions,0,73,7997,4731,321
+28,flat directions,0,2,7995,4731,321
+29,projection,4,2,7993,4727,321
+30,projection,116,1,7992,4611,321
+31,projection,12,5,7987,4599,321
+32,flat directions,0,110,7877,4599,321
+33,flat directions,0,60,7817,4599,321
+34,flat directions,0,5,7812,4599,321
+35,flat directions,0,531,7281,4599,321
+36,projection,116,1,7280,4483,321
+37,flat directions,0,3,7277,4483,321

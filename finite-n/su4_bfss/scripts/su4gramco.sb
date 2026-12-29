@@ -1,0 +1,48 @@
+#!/bin/bash
+#SBATCH -A ACCOUNT -p compute --nodes=1 --ntasks-per-node=1 --cpus-per-task=128 --mem=240G -t 02:00:00
+#SBATCH -o /path/to/scratch/BFSS/su4/logs/%x_%j.out
+# su4gramco.sb (2026-12-02): the SU(4) level-L Gram by TWO cooperating processes on one node, one per CPU
+# package, 64 threads each (engine n30 or later: MQM_GRAM_COOP, a claim per sector, each sector valued once at each
+# prime), on one item cache; then the prepare payload sdp_x2max.bin. Process 0 takes the sectors in ascending order and
+# saves the Gram; process 1 takes the sectors of FIRST first (the heavy ones: L10 ",27,29,28,", L11 ",17,29,").
+# The item cache: the node's local scratch (gone with the job: a run that does not finish starts again), or ICACHE=<a
+# Lustre folder> to keep the valued sectors (a later job reads them; needed when the processes sit on several nodes).
+# Keys and rows: the payloads of runs/L<L>-n26/cache. Output runs/L<L>-<TAG>.
+# usage: sbatch -J su4gc<L> [-p preempt -t 00:59:00] su4gramco.sb LEVEL BUILD "FIRST" [TAG BUILDco] [BUDGET 6600] [extra ENV=..]
+set -uo pipefail; ulimit -c 0
+module purge; module load slurm cpu/0.21.2a gcc/13.3.0/t46rsdv
+L=$1; B=$2; FIRST=$3; TAG=${4:-${2}co}; BUDGET=${5:-6600}; shift 3; shift 2>/dev/null; shift 2>/dev/null
+W=$HOME/su4bfss; D=/path/to/scratch/BFSS/su4; BIN=$D/bin/gram_bench.$B
+R=$D/runs/L$L-$TAG; SEED=$D/runs/L$L-n26/cache; IC=${ICACHE:-/scratch/$USER/job_$SLURM_JOB_ID/ic}
+[ -x $BIN ] || { echo "no $BIN"; exit 2; }
+mkdir -p $R/cache $IC; cd $R
+for f in $SEED/keys_*_m*.bin $SEED/rows_*.bin; do [ -f "$f" ] && cp -n "$f" $R/cache/; done
+export LD_LIBRARY_PATH=$W/deps/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH} LANG=C MQM_PROGRESS=1
+cpus() { lscpu -p=CPU,SOCKET | grep -v '^#' | awk -F, -v pk=$1 '$2==pk{l=(l==""?$1:l","$1)} END{print l}'; }
+echo "start $(date) host $(hostname) level $L build $B ($(md5sum < $BIN | cut -c1-12)) first [$FIRST] budget $BUDGET s extra [$*] dir $R item cache $IC"
+if [ ! -s $R/gram.bin ]; then
+  s=$(date +%s)
+  for P in 0 1; do
+    E=""; [ $P = 1 ] && E="MQM_GRAM_SECTOR_FIRST=$FIRST"; [ $P = 0 ] && E="MQM_SAVE_GRAM=$R/gram.bin.part"
+    timeout $BUDGET numactl --physcpubind=$(cpus $P) env MQM_ITEM_CACHE=$IC MQM_STAGE_CACHE=$R/cache MQM_GRAM_STEP=1 MQM_SYM_THREADS=64 OMP_NUM_THREADS=64 \
+      MQM_FLINT_THREADS=64 MQM_KEYS_METHOD_FOR=X:7,psi:2=pivots MQM_GRAM_COOP=$SLURM_JOB_ID MQM_GRAM_EXACT_TIMES=1 $E "$@" MQM_STOP_AFTER=gram \
+      /usr/bin/time -v $BIN bfss N=4 $L 64 vacuum > $R/gram.p$P.out 2> $R/gram.p$P.err &
+  done
+  wait
+  echo "== gram: both processes ended after $(( $(date +%s) - s )) s $(date)"
+  for P in 0 1; do
+    echo "-- process $P: valued $(grep -c ' valued: ' $R/gram.p$P.err) sector passes, read $(grep -c 'read from the sector cache' $R/gram.p$P.err), deferred $(grep -c 'deferred' $R/gram.p$P.err), valued after a wait $(grep -c 'valued here' $R/gram.p$P.err)"
+    grep -hE "gram step" $R/gram.p$P.out | cut -c1-300; grep -hE "Elapsed|Maximum res|terminated|what\(\)" $R/gram.p$P.err | cut -c1-200
+  done
+  if grep -q "gram step" $R/gram.p0.out && [ -s $R/gram.bin.part ]; then mv $R/gram.bin.part $R/gram.bin; else rm -f $R/gram.bin.part; echo "no gram.bin"; fi
+fi
+if [ -s $R/gram.bin ]; then
+  ls -la $R/gram.bin; md5sum $R/gram.bin
+  if [ ! -s $R/sdp_x2max.bin ]; then
+    numactl --physcpubind=$(cpus 0) env MQM_ITEM_CACHE=$IC MQM_STAGE_CACHE=$R/cache MQM_GRAM_STEP=1 MQM_SYM_THREADS=16 OMP_NUM_THREADS=16 MQM_KEYS_METHOD_FOR=X:7,psi:2=pivots \
+      MQM_LOAD_GRAM=$R/gram.bin MQM_PREPARE=x2:max MQM_SAVE_SDP=$R/sdp_x2max.bin /usr/bin/time -v $BIN bfss N=4 $L 16 vacuum > $R/prep.out 2> $R/prep.err
+    echo "prepare exit=$? $(date)"; cut -c1-250 $R/prep.out; grep -E "Elapsed|Maximum res" $R/prep.err; ls -la $R/sdp_x2max.bin
+  fi
+  echo "GRAM_DONE level $L"
+fi
+echo "end $(date)"

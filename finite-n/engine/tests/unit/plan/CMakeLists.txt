@@ -1,0 +1,28 @@
+# Unit tests of the plan layer (src/plan). Every test is named plan_* so that ctest -R '^plan_' selects it.
+foreach(name codec gradings symmetries subgroup open_content scope)
+  add_executable(plan_${name}_test ${name}_test.cpp)
+  target_link_libraries(plan_${name}_test PRIVATE mqm_plan)
+  target_compile_options(plan_${name}_test PRIVATE -Wall -Wextra)
+  target_compile_definitions(plan_${name}_test PRIVATE MQM_MODELS_DIR="${PROJECT_SOURCE_DIR}/models")
+  add_test(NAME plan_${name} COMMAND plan_${name}_test)
+endforeach()
+# Operators compiled to networks, their Weyl symbols and Moyal products, against step 1's expansion (src/plan/operators).
+add_executable(plan_operators_test operators_test.cpp)
+target_link_libraries(plan_operators_test PRIVATE mqm_plan)
+target_compile_options(plan_operators_test PRIVATE -Wall -Wextra)
+target_compile_definitions(plan_operators_test PRIVATE MQM_MODELS_DIR="${PROJECT_SOURCE_DIR}/models")
+add_test(NAME plan_operators COMMAND plan_operators_test)
+# Monomial pivots against the dense graded evaluation (src/plan/monomials).
+add_executable(plan_monomials_test monomials_test.cpp)
+target_link_libraries(plan_monomials_test PRIVATE step_plan step_characters step_keys mqm_plan)
+target_include_directories(plan_monomials_test PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit/characters_step)
+target_compile_options(plan_monomials_test PRIVATE -Wall -Wextra)
+target_compile_definitions(plan_monomials_test PRIVATE MQM_MODELS_DIR="${PROJECT_SOURCE_DIR}/models")
+add_test(NAME plan_monomials COMMAND plan_monomials_test)
+# Factored evaluation of grids of product networks against the direct coefficients (src/plan/factored).
+add_executable(plan_factored_test factored_test.cpp)
+target_link_libraries(plan_factored_test PRIVATE step_plan step_characters step_keys mqm_plan)
+target_include_directories(plan_factored_test PRIVATE ${PROJECT_SOURCE_DIR}/tests/unit/characters_step)
+target_compile_options(plan_factored_test PRIVATE -Wall -Wextra)
+target_compile_definitions(plan_factored_test PRIVATE MQM_MODELS_DIR="${PROJECT_SOURCE_DIR}/models")
+add_test(NAME plan_factored COMMAND plan_factored_test)

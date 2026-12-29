@@ -1,0 +1,11 @@
+ddverify: m 1822, 517 SDP blocks (largest 262), 62 LP entries; 32 threads; sums 58.8 s, Cholesky 2.2 s
+values:  c.x = 2.9837789443510337587183208e-01   F0.Y = 2.9837565671424991942959933e-01   difference 2.238e-06
+         c.x - F0.Y = X.Y - R.Y - r.x: X.Y = 2.259e-06 (xMat.yMat), R.Y = 2.160e-23 (R = xMat - X(x)), r.x = 2.092e-08 (r = F.Y - c); sum 2.238e-06
+sizes:   largest |x_j| 6.714e+10; diagonal of X(x) 4.576e-13 .. 8.337e+03; diagonal of Y 2.913e-14 .. 3.508e+10; sum of |Y| entries 4.566e+12
+primal:  X(x) rebuilt from xVec: largest entry 8.337e+03; against the solver's xMat: 2.093e-26 (2.511e-30 of the largest); asymmetry 0.000e+00
+         every SDP block of X(x) is positive definite; smallest eigenvalue 4.846e-22 (block 196 of size 183)
+         smallest LP entry of X(x) 2.250e-09
+dual:    largest |F_j.Y - c_j| = 2.716e-05 (j = 246; 8.513e-07 relative to 1 + |c_j|; largest |c_j| 2.256e+06; largest entry of Y 3.508e+10)
+         every SDP block of Y is positive definite; smallest eigenvalue 4.825e-15 (block 296 of size 59)
+         smallest LP entry of Y 3.254e-14
+JSON {"m": 1822, "objP": "2.9837789443510337587183208e-01", "objD": "2.9837565671424991942959933e-01", "gap": 2.237721e-06, "X_vs_xMat": 2.093497e-26, "X_max": 8.336993e+03, "X_min_eig": 4.846395e-22, "X_blocks_not_pd": 0, "X_lp_min": 2.249579e-09, "dual_res_max": 2.716170e-05, "dual_res_rel": 8.513004e-07, "Y_min_eig": 4.824867e-15, "Y_blocks_not_pd": 0, "Y_lp_min": 3.254313e-14}

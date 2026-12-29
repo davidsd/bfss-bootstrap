@@ -1,0 +1,66 @@
+#!/bin/bash
+#SBATCH --nodes=1 --ntasks=1
+# 2026-11-28: one heavy Gram sector of SU(3) L12 at the first prime (engine e13/e14: MQM_GRAM_SECTOR_JOB=1 +
+# MQM_GRAM_ONLY_SECTORS), written to the sector cache of its own item cache; the run then stops. The main run reads the
+# entry once it is copied into its item cache (gramsec_<hex>.bin, tmp + rename). Runs on cluster A, cluster B or workstation A
+# (the data root is the one that exists), as a batch job or as a step of another job (srun --overlap: PKG=<package>).
+# One process: threads = the allowed CPUs of the package holding most of the allocation (or PKG), bound to them (one
+# process never crosses a socket); on the H200 nodes of cluster B memory preferred on the freer NUMA node.
+# The item cache ITEMC (default $D/item_cache_s<SECTOR>) holds links to the finished items of $D/item_cache (context,
+# space, keys, probes) -- made here if missing -- so the sector's own files (probes, gramrow, gramsec) never meet another
+# run's. A resubmission continues from the sector's gramrow file.
+# 2026-11-28 (e14): SLICE="k1,k2,.../n" -- MQM_GRAM_PROBE_SLICE: the probes of cost rank k1, k2, ... mod n only, their
+# rows into the gramrow file, then stop (no sector entry): several jobs value one sector between them, and
+# scripts/gramrow_merge merges their gramrow files for the run that finishes the sector. BASE_ROWS / BASE_PROBES: a
+# gramrow file / probe cache copied into the item cache first (if it has none of that name): the probes another job
+# valued already, the probe search another job did.
+# usage: [SLICE=k,../n] [BASE_ROWS=f] [BASE_PROBES=f] sbatch -J su3S<SECTOR> [-A ACCOUNT -p ...] -c 32 --mem=... -t ...
+#        su3sector.sb LEVEL TAG SECTOR
+set -uo pipefail
+ulimit -c 0
+L=$1; TAG=$2; SEC=$3; J=${SLURM_JOB_ID:-x}; JS=$J${SLURM_STEP_ID:+.$SLURM_STEP_ID}
+for d in /path/to/scratch/BFSS/su3 /path/to/scratch/BFSS/su3 /path/to/scratch/BFSS/su3; do
+  [ -d $d/item_cache ] && { D=$d; break; }; done
+case $D in  # a staging folder of this run's own: a step must never overwrite its job's binaries
+  /path/to/cluster_A*) T=/scratch/$USER/job_$J/sec${SEC}_$$; BUNDLE=${BUNDLE:-$D/bin_e14} ;;
+  /path/to/scratch*) T=/local1/$USER/$J/sec${SEC}_$$; BUNDLE=${BUNDLE:-$D/bin_e14} ;;
+  *) T=$D/stage_${J}_$$; BUNDLE=${BUNDLE:-$D/bin_e14c} ;;
+esac
+[ -n "${SLURM_STEP_ID:-}" ] && echo 1000 > /proc/self/oom_score_adj  # a step: an OOM in the job takes it first
+R=$D/runs/L$L-$TAG; IC=${ITEMC:-$D/item_cache_s$SEC}; H=0f27d80c94e0e7d36875c58f51b9dc546cf6548d7b2c96d10045cb461e7d1ef9
+mkdir -p $T/bin $R/sec || exit 5
+cp -r $BUNDLE/. $T/bin/ || { echo "cannot stage $BUNDLE"; exit 5; }
+BIN=$T/bin/${BINNAME:-gram_bench.e14}; unset LD_LIBRARY_PATH
+if [ ! -d $IC/$H ]; then  # the item cache: links to the finished items
+  mkdir -p $IC/$H && cp $D/item_cache/*.alias $IC/
+  for f in $D/item_cache/$H/{context,space,keys,probes}_*; do ln -s $f $IC/$H/; done
+fi
+# e13's and e14's engine digests (their gram.cpp differs) have no directories of their own: send them to $H, whose
+# items they leave unchanged (job 1529 wrote its entry to an empty 201d27... directory, 2026-11-28)
+for g in 201d2730bfb6e7c398818903d83934939e2ee9b2b9e6cd26f7632f0b306bad1f 410af56ae037f4b3e1b8c76dc8cd7ce26f569e1a1070f1e4c1d08e294cd71ffb; do
+  echo $H > $IC/$g.alias; done
+for f in ${BASE_ROWS:-} ${BASE_PROBES:-}; do
+  b=$(basename $f); if [ -e $IC/$H/$b ]; then echo "item cache has $b: kept"; else
+    cp $f $IC/$H/$b.base && mv $IC/$H/$b.base $IC/$H/$b && echo "base $b copied ($(stat -c %s $IC/$H/$b) bytes)"; fi; done
+echo "start $(date) host $(hostname) job $JS level $L tag $TAG sector $SEC${SLICE:+ slice $SLICE} binary $(md5sum < $BIN | cut -c1-12); not found: $(ldd $BIN | grep -c 'not found'); item cache $IC ($(ls $IC/$H | wc -l) items)"
+A=$(grep Cpus_allowed_list /proc/self/status | cut -f2); echo "allowed: $A"
+read -r PK LIST N < <(lscpu -p=CPU,SOCKET | grep -v '^#' | awk -F, -v a="$A" -v want="${PKG:-}" '
+  BEGIN{n=split(a,r,","); for(i=1;i<=n;i++){m=split(r[i],b,"-"); lo=b[1]; hi=(m==2?b[2]:b[1]); for(c=lo;c<=hi;c++) ok[c]=1}}
+  ($1 in ok){l[$2]=(l[$2]==""?$1:l[$2]","$1); k[$2]++}
+  END{best=-1; if(want!="") best=want; else for(s in k) if(k[s]>bk){bk=k[s]; best=s}; print best, l[best], k[best]+0}')
+TH=$N; MEMPOL=""
+case $(hostname -s) in NODE1|NODE2)
+  FN=$(numastat -m 2>/dev/null | awk '/MemFree/{print ($2>$3)?0:1}'); MEMPOL="--preferred=${FN:-0}"; export NUMPY_MADVISE_HUGEPAGE=0 ;;
+esac
+echo "package $PK: $TH CPUs of the allocation ($LIST) $MEMPOL"
+[ "$TH" -ge 8 ] || { echo "refusing: only $TH CPUs in one package"; exit 64; }
+export LANG=C MQM_PROGRESS=1 MQM_ITEM_CACHE=$IC MQM_STAGE_CACHE=$R/cache
+numactl --physcpubind=$LIST $MEMPOL env MQM_SYM_THREADS=$TH OMP_NUM_THREADS=$TH MQM_FLINT_THREADS=$TH MQM_GRAM_STEP=1 \
+  MQM_GRAM_RSS_NOW=1 MQM_GRAM_ONLY_SECTORS=,$SEC, MQM_GRAM_SECTOR_JOB=1 ${SLICE:+MQM_GRAM_PROBE_SLICE=$SLICE} \
+  /usr/bin/time -v $BIN bfss N=3 $L $TH vacuum > $R/sec/s${SEC}_$JS.out 2> $R/sec/s${SEC}_$JS.err
+echo "sector job exit=$? $(date)"
+grep -a "gram: sector $SEC .*valued\|SECTOR_JOB\|PROBE_SLICE" $R/sec/s${SEC}_$JS.err | cut -c1-300
+grep -hE "Elapsed|Maximum res" $R/sec/s${SEC}_$JS.err
+ls -la --time-style=+%H:%M $IC/$H/ | grep -E "gramsec|gramrow|probes" | grep -v -- "->" | tail -5
+rm -rf $T
+echo "end $(date)"

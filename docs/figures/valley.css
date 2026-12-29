@@ -1,0 +1,40 @@
+.valley-root {
+  --valley-ink: #1c2529; --valley-soft:#5b6c6e; --valley-accent:#08796f;
+  font-size: 13px; font-variant-numeric: tabular-nums;
+  color: var(--valley-ink); width: 100%; container-type:inline-size;
+}
+.valley-root button {
+  background:none; color:inherit; cursor:pointer; line-height:1.3;
+  font:inherit; letter-spacing:normal; text-transform:none;
+  display:inline-flex; align-items:center; justify-content:center; gap:6px;
+  border:0; border-radius:5px; margin:0; padding:7px 11px;
+}
+.valley-root button:focus-visible, .valley-root canvas:focus-visible {outline: 2px solid var(--valley-accent); outline-offset:3px;}
+.valley-root button:is(:hover,:focus-visible) { color: var(--valley-accent); background:#f3f8f7; }
+.valley-root button[aria-pressed=true] { background:#e3f2ee; color:#006357; }
+.valley-toolbar,.valley-readout {display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px;}
+.valley-group {display:flex; align-items:center; gap:2px;}
+.valley-toolbar {color:var(--valley-soft); margin-block-end:6px;}
+.valley-view {position:relative; width:100%; height:clamp(274px, 68cqw, 580px); background:white;}
+.valley-view canvas {width:100%;height:100%;display:block;touch-action:none;cursor:grab;user-select:none;}
+.valley-view canvas:active {cursor:grabbing;}
+.valley-view .valley-label { position:absolute; transform:translate(-50%,-50%); font-size:13px; user-select:none; pointer-events:none; line-height:1; white-space:nowrap; }
+.valley-help { color:var(--valley-soft); font-size:12px; line-height:1.5; text-align:center; padding-block:6px 12px; }
+.valley-readout { border-top:1px solid #dce5e4; padding-top:10px; flex-wrap:nowrap; }
+.valley-readout .valley-values { display:flex; align-items:center; gap:3cqw; flex-wrap:wrap; line-height:1.8; row-gap:4px; }
+.valley-values>span { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; }
+.valley-root .valley-group svg {display:block;}
+.valley-name { color: var(--valley-accent); white-space:nowrap; display:inline-flex; gap:6px; align-items:center; font-weight:500; }
+.valley-name::before { content:''; width:8px; height:8px; background:var(--valley-accent); border-radius:50%; }
+.valley-root button.valley-step { padding:8px 6px; }
+@container (max-width:610px) {
+  .valley-root .valley-readout {display:grid;grid-template-columns:1fr auto; row-gap:2px;}
+  .valley-readout .valley-values { grid-column:1/-1;grid-row:2; justify-content:space-between; gap:5px;}
+  .valley-root button {padding-inline:7px; }
+  .valley-view .valley-label {font-size:12px;}
+}
+@container (max-width:390px){
+  .valley-root .valley-toolbar,.valley-readout,.valley-help {font-size:11px;}
+  .valley-root button {padding-inline:5px;}
+  .valley-values>span {gap:3px;}
+}

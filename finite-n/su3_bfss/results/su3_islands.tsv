@@ -1,0 +1,4 @@
+level	directions	x2_min	x2_max	K_min	K_max	outer_area	solver	scan_file
+10	144	0.284362183346	1.212994007410	0.496589379535	1.022731839314		the engine scan (MQM_SCAN, SDPA-DD, scan.param), bound side	scans/L10_scan144.jsonl
+11	144	0.289000942623	0.644298386923	0.507676979807	0.739251470276	2.0462e-02	SDPB (GPU version) 384 bits, eps 1e-15	scans/L11_svscan144.jsonl
+12	36 of 288	0.296444140742	0.359473943537	0.516469015155	0.563363598147	3.4480e-04	SDPA-DD (solver/), lower tip continued in the aligned basis	scans/L12_final.jsonl

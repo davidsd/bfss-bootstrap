@@ -1,0 +1,81 @@
+#!/bin/bash
+#SBATCH -A ACCOUNT -p preempt --nodes=1 --ntasks-per-node=1 -t 00:59:00
+#SBATCH -o /path/to/scratch/BFSS/su2/logs/%x_%j.out
+# SU(2) runs 2026-11-29: the L14 / L15 islands with the multiplier cut
+# (relations: runs/L${LV}cut/b, rows_cut1415.sb, rank 5,695 against 5,699), by the engine's own route that gave the
+# reported islands (gram_sym.sb: elim, parts, merge + prepare + exact presolve + SDPA-DD), production Gram binary .e12.
+#   sbatch -J su2-c15g -c 128 --mem=240G --export=ALL,LV=15 cut_exp.sb gram         elim, batches, parts, assembly
+#   sbatch -J su2-c15n -c 64 --mem=120G --export=ALL,LV=15 cut_exp.sb solve x2:min  one objective on gram_proj.bin
+# Every step skips what is there (elim.bin, parts, gram_proj.bin), so a job cut by its hour is continued by another.
+# L15: the item cache starts as a copy of the L15 farm's (runs/L15/farm_e/item, .e12: every sector of the L15 Gram in key
+# coordinates, which do not depend on the map) and its units; L14 starts empty.
+set -uo pipefail
+ulimit -c 0
+type module >/dev/null 2>&1 || source /etc/profile.d/modules.sh
+module purge; module load slurm cpu/0.21.2a gcc/13.3.0/t46rsdv
+E=/path/to/scratch/BFSS/su2; X=$E/engine; BIN=${BIN:-$X/bin/gram_bench.e12}
+LV=${LV:?}; MODE=${1:?}; OBJ=${2:-}; SDPA=${SDPA:-$HOME/sdpa-omp/bin/sdpa_dd}
+C=$E/runs/L${LV}cut; RUN=$C/run; ROWS=$(ls $C/b/rows_*.bin); KEYS=$(ls $C/b/keys_*.bin)
+export LD_LIBRARY_PATH=$X/lib LANG=C MQM_PROGRESS=1
+mkdir -p $RUN/cache $RUN/parts $RUN/log $RUN/item
+[ -e $RUN/cache/$(basename $KEYS) ] || cp $KEYS $RUN/cache/
+pkg_nodes() { lscpu -p=NODE,SOCKET | grep -v '^#' | awk -F, -v s=$1 '$2==s{print $1}' | sort -un | paste -sd,; }
+stamp() { gawk '{print strftime("%m-%d %H:%M:%S"), $0; fflush()}'; }
+BASE="MQM_STAGE_CACHE=$RUN/cache MQM_GRAM_STEP=1 MQM_GRAM_PROJECT=1 MQM_GRAM_NULLFREE=gjqh MQM_LOAD_ROWS=$ROWS MQM_GRAM_BATCH=150000 MQM_GRAM_UNITS_CACHE=$RUN/units.bin MQM_OPEN_CACHE_ENTRIES=1073741824 MQM_GRAM_CACHE_BOUND=33554432"
+echo "cut_exp $MODE $OBJ level $LV start $(date) node $(hostname -s) cpus $(nproc) binary $(md5sum < $BIN | cut -c1-12) rows $(basename $ROWS) ($(md5sum < $ROWS | cut -c1-12)) job $SLURM_JOB_ID"
+case $MODE in
+gram)
+  if [ ! -f $RUN/item.seeded ]; then
+    if [ $LV = 15 ]; then cp -r $E/runs/L15/farm_e/item/. $RUN/item/ && cp $E/runs/L15/farm_e/units.bin $RUN/units.bin || exit 3; fi
+    touch $RUN/item.seeded; echo "item cache: $(ls $RUN/item/* 2>/dev/null | sed 's/_.*//' | sort | uniq -c | tr '\n' ' ') $(date)"
+  fi
+  if [ ! -s $RUN/elim.bin ]; then
+    env $BASE MQM_ITEM_CACHE=$RUN/item MQM_SYM_THREADS=64 OMP_NUM_THREADS=64 MQM_ELIM_ONLY=1 MQM_SAVE_ELIM=$RUN/elim.bin.tmp \
+      numactl --cpunodebind=$(pkg_nodes 0) /usr/bin/time -v $BIN bfss N=2 $LV 64 vacuum > $RUN/log/elim.out 2> >(stamp > $RUN/log/elim.err)
+    rc=$?; sleep 1; [ $rc = 0 ] && [ -s $RUN/elim.bin.tmp ] && mv $RUN/elim.bin.tmp $RUN/elim.bin
+    echo "== elim exit=$rc $(date)"; grep -E "elimination before|what\(\)|Elapsed|Maximum res" $RUN/log/elim.err | cut -c1-220
+    [ -s $RUN/elim.bin ] || exit 4
+  fi
+  if [ ! -s $RUN/nbatch ]; then
+    env $BASE MQM_ITEM_CACHE=$RUN/item MQM_SYM_THREADS=64 OMP_NUM_THREADS=64 MQM_LOAD_ELIM=$RUN/elim.bin MQM_GRAM_LIST_BATCHES=1 \
+      $BIN bfss N=2 $LV 64 vacuum > $RUN/log/list.out 2> $RUN/log/list.err
+    grep -m1 -oE "[0-9]+ batches over" $RUN/log/list.err | awk '{print $1}' > $RUN/nbatch
+    grep -E "^gram: (projected|layout)" $RUN/log/list.err | cut -c1-220
+  fi
+  NB=$(cat $RUN/nbatch); [ -n "$NB" ] || { echo "no batch count"; exit 5; }
+  echo "$NB batches; parts there: $(ls $RUN/parts | wc -l)"
+  CL=$RUN/claims_$SLURM_JOB_ID; mkdir -p $CL
+  loop() {  # $1 package: claims the next batch without a part (atomic mkdir), runs it on the package's cores
+    local P=$1 k
+    for k in $(seq 1 $NB); do
+      ls $RUN/parts/part_${k}_of_*.bin > /dev/null 2>&1 && continue
+      mkdir $CL/$k 2> /dev/null || continue
+      echo "[p$P] batch $k start $(date +%H:%M:%S)"
+      env $BASE MQM_ITEM_CACHE=$RUN/item MQM_SYM_THREADS=64 OMP_NUM_THREADS=64 MQM_LOAD_ELIM=$RUN/elim.bin MQM_GRAM_PARTS=$RUN/parts MQM_GRAM_PART=$k \
+        numactl --cpunodebind=$(pkg_nodes $P) /usr/bin/time -v $BIN bfss N=2 $LV 64 vacuum > $RUN/log/part_$k.out 2> >(stamp > $RUN/log/part_$k.err)
+      echo "[p$P] batch $k exit=$? $(date +%H:%M:%S) $(grep -hE 'Elapsed' $RUN/log/part_$k.err | awk '{print $NF}')"
+    done
+  }
+  loop 0 & sleep 5; loop 1 & wait
+  n=$(ls $RUN/parts/part_*_of_$NB.bin 2>/dev/null | wc -l); echo "parts $n of $NB $(date)"
+  [ "$n" = "$NB" ] || exit 6
+  if [ ! -s $RUN/gram_proj.bin ]; then
+    env $BASE MQM_ITEM_CACHE=$RUN/item_merge MQM_SYM_THREADS=64 OMP_NUM_THREADS=64 MQM_LOAD_ELIM=$RUN/elim.bin MQM_GRAM_PARTS=$RUN/parts MQM_SAVE_GRAM=$RUN/gram_proj.bin.tmp \
+      numactl --cpunodebind=$(pkg_nodes 0) --membind=$(pkg_nodes 0) /usr/bin/time -v $BIN bfss N=2 $LV 64 vacuum > $RUN/log/assemble.out 2> >(stamp > $RUN/log/assemble.err)
+    rc=$?; sleep 1; [ $rc = 0 ] && [ -s $RUN/gram_proj.bin.tmp ] && mv $RUN/gram_proj.bin.tmp $RUN/gram_proj.bin
+    echo "== assemble exit=$rc $(date)"; grep -E "^.{15}gram: (proj|null|layout)|what\(\)|Elapsed|Maximum res" $RUN/log/assemble.err | cut -c1-220 | tail -6
+  fi
+  ls -la $RUN/gram_proj.bin && md5sum $RUN/gram_proj.bin ;;
+solve)
+  [ -s $RUN/gram_proj.bin ] || { echo "no gram_proj.bin"; exit 4; }
+  T=${OBJ/:/_}; mkdir -p $RUN/solve_$T $RUN/item_$T
+  env $BASE MQM_ITEM_CACHE=$RUN/item_$T MQM_SYM_THREADS=64 OMP_NUM_THREADS=64 MQM_LOAD_ELIM=$RUN/elim.bin MQM_LOAD_GRAM=$RUN/gram_proj.bin \
+    MQM_SOLVE_BINARY=$SDPA MQM_SOLVE_PROBE_BINARY=$SDPA MQM_PREPARE=$OBJ MQM_SOLVE=1 MQM_SOLVE_DIR=$RUN/solve_$T MQM_SOLVE_EXACT_DIGITS=250 MQM_SOLVE_RANDOM_RANK=1 \
+    /usr/bin/time -v $BIN bfss N=2 $LV 64 vacuum > $RUN/log/$T.out 2> >(stamp > $RUN/log/$T.err)
+  echo "== $OBJ exit=$? $(date)"; sleep 1
+  grep -hE "random rank|reduce:|exact write|what\(\)" $RUN/log/$T.err | cut -c1-240 | tail -8
+  grep -hE "^prepare|^elimination|^solve:" $RUN/log/$T.out | cut -c1-320
+  grep -hE "Elapsed|Maximum res" $RUN/log/$T.err ;;
+*) echo "unknown mode $MODE"; exit 2 ;;
+esac
+echo "cut_exp $MODE $OBJ level $LV end $(date)"

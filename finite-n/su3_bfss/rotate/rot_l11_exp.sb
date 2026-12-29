@@ -1,0 +1,40 @@
+#!/bin/bash
+#SBATCH -A ACCOUNT -p shared --nodes=1 --ntasks-per-node=1 --cpus-per-task=16 --mem=32G -t 1:00:00
+#SBATCH -o /path/to/scratch/BFSS/su3/logs/%x_%j.out
+# rot_l11_exp.sb (2026-11-30): test of the aligned block basis (elim/ddrotate.c) on the dense L11 export
+# (ddscan/hp11/kx), direction 2 of 4 (x2 min; pdOPT at 8e-10 in 73 iterations before, h 0.28977252261).
+#   basis: Nesterov-Todd eigenbasis of that run's solution (hp11/scan4d/k2.sol); data rotated to node-local scratch
+#   (a) cold solve, original vs rotated: the rotated problem must give the same optimum
+#   (b) polish from k2.sol (epsilonStar 1e-14, at most 40 iterations), original vs rotated: how far each gets
+#   every solution of the rotated problem is rotated back and checked by ddverify4 against the ORIGINAL data
+# Output: ddscan/rot/l11test/<variant>/ (k2.json, k2.log, k2.verify), the basis and its report.
+set -u
+X=/path/to/scratch/BFSS/su3; D=$X/ddscan; T=$D/rot/l11test; mkdir -p $T
+KX=$D/hp11/kx; SOL=$D/hp11/scan4d/k2.sol; NT=$SLURM_CPUS_PER_TASK
+LOC=/scratch/$USER/job_$SLURM_JOB_ID; RK=$LOC/kxr; mkdir -p $RK
+ln -s $KX/problem_exact.dat-s $KX/objective_x.txt $KX/objective_y.txt $RK/
+P=$D/l12scan2.param; PP=$D/rot/polish40.param
+echo "start $(date) host $(hostname) job $SLURM_JOB_ID ddrotate $(md5sum < $D/ddrotate | cut -c1-10)"
+/usr/bin/time -f "  wall %e s, peak %M kB" $D/ddrotate basis $SOL $T/l11k2.basis $NT | tee $T/basis.report
+/usr/bin/time -f "  wall %e s, peak %M kB" $D/ddrotate data $KX/body.dat-s.ddcache $T/l11k2.basis $RK/body.dat-s.ddcache $NT | tail -2
+$D/ddrotate sol $SOL $T/l11k2.basis $T/k2rot.sol fwd $NT
+run() { local v=$1; shift; echo "== $v"; env "$@" bash $D/ddl12e_exp.sb 4 2 ${PAR:-$P} > $T/$v.out 2>&1; tail -3 $T/$v.out | cut -c1-400; }
+run cold_orig OUT=$T/cold_orig KX=$KX INIT=none
+run cold_rot OUT=$T/cold_rot KX=$RK INIT=none
+PAR=$PP run pol_orig OUT=$T/pol_orig KX=$KX INIT=$SOL
+PAR=$PP run pol_rot OUT=$T/pol_rot KX=$RK INIT=$T/k2rot.sol
+for v in cold_rot pol_rot; do
+  [ -s $T/$v/k2.sol ] || continue
+  mkdir -p $T/$v/orig; $D/ddrotate sol $T/$v/k2.sol $T/l11k2.basis $T/$v/orig/k2.sol back $NT; cp $T/$v/k2.head $T/$v/orig/
+done
+for v in cold_orig cold_rot/orig pol_orig pol_rot/orig; do
+  [ -s $T/$v/k2.sol ] || { echo "$v: no solution"; continue; }
+  $D/ddverify4 $KX/body.dat-s.ddcache $T/$v/k2.sol $T/$v/k2.head $NT > $T/$v/k2.verify 2>&1
+  echo "== check $v"; grep -E "^values|c.x - F0|NOT|every SDP|dual:" $T/$v/k2.verify
+done
+for v in cold_orig cold_rot pol_orig pol_rot; do
+  [ -s $T/$v/k2.json ] && python3 -c "
+import json,sys; r=json.load(open(sys.argv[1])); print('%-10s %-7s it %3d gap %.2e pfeas %.1e dfeas %.1e h %s h_primal %s' % (sys.argv[2], r['phase'], r['iterations'], r['relative_gap'], r['p_feas_error'], r['d_feas_error'], r['h'][:20], r['h_primal'][:20]))" $T/$v/k2.json $v
+  grep -E "^ *[0-9]+ " $T/$v/k2.log | tail -2
+done
+echo "end $(date)"

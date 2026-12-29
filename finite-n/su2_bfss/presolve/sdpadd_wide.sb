@@ -1,0 +1,47 @@
+#!/bin/bash
+#SBATCH -N 1 -n 1
+#SBATCH -o /path/to/scratch/BFSS/su2/logs/%x_%j.out
+# SU(2) runs, 2026-11-28: SDPA-DD (~/su2bfss/bin/sdpa_dd, double-double) on a presolved problem, a CPU check of the
+# reduction while no GPU is free. The engine's first rung: 300 iterations, epsilonStar = epsilonDash = EPS, lambdaStar
+# LAMBDA. The bound is c0 +/- objValDual as objective_constant.txt says.
+# sdpadd_wide.sb (2026-11-28): the bounds on the objective values 1e30 instead of 1e5 (the L16 preliminary problem
+# ended dUNBD at iteration 15 when its dual value passed 1e5); outputs ddw.*
+# usage: sbatch -J name -p sharedq -c 8 --mem=16000M -t 06:00:00 sdpadd_sym.sb DIR [EPS [LAMBDA]]
+ulimit -c 0
+set -u
+D=$1; EPS=${2:-1e-20}; LAM=${3:-1e2}
+export OMP_NUM_THREADS=${SLURM_CPUS_PER_TASK:-8}
+cat > $D/param_ddw.sdpa <<EOP
+300  unsigned int maxIteration
+$EPS  double 0.0 < epsilonStar
+$LAM  double 0.0 < lambdaStar
+2.0  double 1.0 < omegaStar
+-1.0e30  double lowerBound
+1.0e30  double upperBound
+0.1  double 0.0 <= betaStar < 1.0
+0.3  double 0.0 <= betaBar < 1.0, betaStar <= betaBar
+0.9  double 0.0 < gammaStar < 1.0
+$EPS  double 0.0 < epsilonDash
+EOP
+echo "start $(date) host $(hostname) threads $OMP_NUM_THREADS dir $D eps $EPS lambda $LAM"
+# SDPA-DD's reader refuses a 250-digit number below about 1e-59 ("outside the representable range"): the same entries
+# with 17 significant digits (problem.dat-s, as the engine writes for it)
+if [ ! -s $D/problem.dat-s ]; then
+  python3 - $D/problem_exact.dat-s $D/problem.dat-s.tmp <<'PY'
+import sys
+with open(sys.argv[1]) as fi, open(sys.argv[2], "w") as fo:
+    for n, line in enumerate(fi):
+        if n < 5:
+            fo.write(line)
+            continue
+        a = line.split()
+        fo.write("%s %s %s %s %.17e\n" % (a[0], a[1], a[2], a[3], float(a[4])))
+PY
+  mv $D/problem.dat-s.tmp $D/problem.dat-s
+fi
+/usr/bin/time -v $HOME/su2bfss/bin/sdpa_dd -ds $D/problem.dat-s -o $D/ddw.out -p $D/param_ddw.sdpa > $D/ddw.stdout 2> $D/ddw.time
+echo "exit=$?"
+grep -E "^phase.value|^ *Iteration|^relative gap|^objValPrimal|^objValDual|^p.feas.error|^d.feas.error|^total time" $D/ddw.out | cut -c1-120
+cat $D/objective_constant.txt
+grep -E "Elapsed|Maximum res" $D/ddw.time
+echo "end $(date)"

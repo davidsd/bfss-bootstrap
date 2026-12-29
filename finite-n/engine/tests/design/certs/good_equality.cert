@@ -1,0 +1,19 @@
+mqm-certificate 1
+kind bound
+sense minimize
+claimed 0
+point vacuum/x2/minimize/-
+coordinates 2
+blocks 1
+block 0 1
+F 0 0 0 1 1
+equalities 1
+E 0 0 1
+E 0 1 -1
+rhs 0 0
+objective
+f 0 1
+dual
+Y 0 0 0 1
+lambda 0 1
+end

@@ -1,0 +1,35 @@
+#!/bin/bash
+#SBATCH --ntasks=1 --chdir=/path/to/scratch/BFSS/su4/fig --output=/path/to/scratch/BFSS/su4/fig/logs/%x-%j.out
+# su4figdd_c.sb (2026-12-07): support directions of the SU(4) L10 / L11 reduced SDPs (exports of cluster A
+# runs/L1x-n26/post_g/kx, copied here) for the peninsula figure, by su4dd_dir_c.sh (sdpa-dd k9, the settings of the
+# 2026-12-02 x2-min solves). TASKS: lines "LEVEL N K" (direction K of N: max cos(2 pi K/N) x2 + sin(2 pi K/N) K).
+# WORKERS solver processes at a time, each pinned to its own group of the job's cores (groups within one NUMA node);
+# a worker claims a task by mkdir claims/L<LEVEL>_<N>_<K> (several jobs may share one TASKS file); a task whose
+# L<LEVEL>/dd/k<K>.json exists is skipped (results kept: rerunning resumes).
+# usage: sbatch -J su4fdd -c 32 --mem=40G -t 6:00:00 su4figdd_c.sb TASKS [WORKERS]
+set -u
+F=/path/to/scratch/BFSS/su4/fig; TASKS=$1; WK=${2:-2}
+mkdir -p $F/claims
+ALLOWED=$(grep Cpus_allowed_list /proc/self/status | cut -f2)
+# allowed CPUs as "node cpu", one hardware thread per core (Slurm gives one each here), sorted by node
+LIST=$(lscpu -p=CPU,NODE | grep -v '^#' | awk -F, -v a="$ALLOWED" 'BEGIN{n=split(a,r,","); for(i=1;i<=n;i++){m=split(r[i],b,"-"); lo=b[1]; hi=(m==2?b[2]:b[1]); for(c=lo;c<=hi;c++) ok[c]=1}} ($1 in ok){print $2, $1}' | sort -n -k1,1 -k2,2)
+NC=$(echo "$LIST" | wc -l); TH=$(( NC / WK ))
+(( TH >= 1 )) || { echo "refusing: $WK workers on $NC cores"; exit 64; }
+echo "start $(date) host $(hostname) job ${SLURM_JOB_ID:-none} tasks $TASKS ($(wc -l < $TASKS) lines) workers $WK x $TH threads on cores [$ALLOWED]"
+worker() {
+  local w=$1 cpus node
+  cpus=$(echo "$LIST" | sed -n "$(( w * TH + 1 )),$(( (w + 1) * TH ))p" | awk '{print $2}' | paste -sd,)
+  node=$(echo "$LIST" | sed -n "$(( w * TH + 1 ))p" | awk '{print $1}')
+  echo "worker $w: cpus $cpus (node $node)"
+  while read -r L N K; do
+    [ -z "${L:-}" ] && continue
+    [ -s $F/L$L/dd/k$K.json ] && continue
+    mkdir $F/claims/L${L}_${N}_${K} 2>/dev/null || continue
+    mkdir -p $F/L$L/dd
+    PIN="numactl --physcpubind=$cpus --membind=$node" TH=$TH bash $F/bin/su4dd_dir_c.sh $F/L$L/kx $F/L$L/dd $N $K > $F/L$L/dd/k$K.drv 2>&1
+    echo "$(date +%T) worker $w: L$L k $K of $N: $(grep -o '"phase": "[A-Za-z]*"' $F/L$L/dd/k$K.json 2>/dev/null) $(grep -o '"seconds": [0-9]*' $F/L$L/dd/k$K.json 2>/dev/null)"
+  done < $TASKS
+}
+for (( w = 0; w < WK; w++ )); do worker $w & done
+wait
+echo "end $(date)"

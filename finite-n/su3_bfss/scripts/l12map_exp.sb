@@ -1,0 +1,30 @@
+#!/bin/bash
+#SBATCH -A ACCOUNT -p large-shared --nodes=1 --ntasks-per-node=1 --cpus-per-task=128 --mem=700G -t 2:30:00
+#SBATCH -o /path/to/scratch/BFSS/su3/logs/%x_%j.out
+# l12map_exp.sb (2026-11-29): the map step of the SU(3) L12 export a second time, on a whole node's 128
+# cores, from the hard link
+# post_k8/kx/hp_sdpa.keep of its input. Same binary (hpmap3, __float128 sums), so the cache is the export's, byte for
+# byte (blocks are computed one per thread, in record order). Output post_k8/kxs/ (16 Lustre stripes):
+# body.dat-s.ddcache (85 GB) + body.dat-s.ddcache.done, objective_x.txt, objective_y.txt and the head of
+# problem_exact.dat-s (kobj_from_hpin.py: the export's formulas from the map stored in hp_sdpa.in). The text of the
+# entries (139 GB) is not written (body.dat-s is a link to /dev/null): the export job writes it.
+# Memory: the records 99 GB + per thread a block's sums and text (<= 300 GB together at the start).
+# usage: sbatch -J su3KXs l12map_exp.sb      (once kexport.log has "blocks written for hpmap")
+set -u
+X=/path/to/scratch/BFSS/su3; R=$X/runs/L12-e7/post_k8; KX=$R/kx; O=$R/kxs
+PY=/path/to/scratch/delta_sdpb/py312/bin/python3.12; HP=${HP:-$X/ddscan/hpmap3q}
+echo "start $(date) host $(hostname) job $SLURM_JOB_ID hpmap $(md5sum < $HP | cut -c1-10) (kfr2v19/hpmap $(md5sum < $X/kfr2v19/hpmap | cut -c1-10))"
+grep -q "blocks written for hpmap" $R/kexport.log || { echo "hp_sdpa.in is not complete"; exit 3; }
+[ -e $O/body.dat-s.ddcache.done ] && { echo "already done"; exit 0; }
+mkdir -p $O; lfs setstripe -c 16 -S 4M $O 2>/dev/null
+$PY $X/ddscan/kobj_from_hpin.py $O/small.pkl $KX/hp_sdpa.keep $O sizes || { echo "objective files failed"; exit 4; }
+touch $KX/hp_sdpa.keep.wantcache; ln -sfn /dev/null $O/body.dat-s
+export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK OMP_PROC_BIND=true OMP_PLACES=cores
+s=$(date +%s)
+/usr/bin/time -v numactl --interleave=all $HP sdpa $KX/hp_sdpa.keep $O/body.dat-s $SLURM_CPUS_PER_TASK 2> $O/hpmap.err
+rc=$?; echo "hpmap exit=$rc after $(( $(date +%s) - s )) s"; grep -E "hpmap:|Maximum res|Elapsed" $O/hpmap.err
+[ $rc -eq 0 ] || exit 5
+lfs getstripe -c $O/body.dat-s.ddcache; ls -la $O | cut -c24-
+echo "$SLURM_JOB_ID $(date) $(stat -c %s $O/body.dat-s.ddcache)" > $O/body.dat-s.ddcache.done
+rm -f $KX/hp_sdpa.keep.wantcache
+echo "end $(date)"

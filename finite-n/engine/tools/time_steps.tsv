@@ -1,0 +1,9 @@
+new_step	mode	arguments
+check	steps	check
+characters	steps	characters
+keys	steps	keys
+rows	steps	rows,specialize,elimination
+gram	steps	operator_set,units,quotient,gram
+reduce	steps	prepare,reduce
+solve	steps	solve,certify
+total	through	reduce

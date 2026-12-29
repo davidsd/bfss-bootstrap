@@ -1,0 +1,133 @@
+[     0.0 s] /path/to/scratch/BFSS/su4/runs/L10-n26/sdp_x2max.bin: 8011 keys, unit 0, 652 blocks [rss 0.05 GB, peak 0.05 GB]
+[     0.0 s] key growth 2g: {np.int64(0): np.int64(5), np.int64(1): np.int64(8), np.int64(2): np.int64(248), np.int64(3): np.int64(6), np.int64(4): np.int64(118), np.int64(5): np.int64(1007), np.int64(6): np.int64(21), np.int64(7): np.int64(110), np.int64(8): np.int64(2698), np.int64(10): np.int64(174), np.int64(11): np.int64(1770), np.int64(12): np.int64(13), np.int64(14): np.int64(1593), np.int64(16): np.int64(48), np.int64(17): np.int64(2), np.int64(20): np.int64(190)} [rss 0.05 GB, peak 0.05 GB]
+[     0.4 s] resume from /path/to/scratch/BFSS/su4/runs/L10-n26/post_g/kfr_state.pkl (final): 454 blocks, 87 cuts, {'kernel_rows': 125, 'lineality': 87, 'recession': 5, 'recession_rows': 2941} [rss 1.12 GB, peak 1.12 GB]
+[     0.8 s] blocks made real: 40614521 records, rows 5131 [rss 1.80 GB, peak 1.97 GB]
+[     7.7 s] equality rows read from /path/to/scratch/BFSS/su4/runs/L10-n26/post_g/kfr_erows.pkl [rss 2.89 GB, peak 3.02 GB]
+[     7.7 s] 7019 equality rows; observables x2 (1 keys), kinetic_per_component (1 keys) [rss 2.89 GB, peak 3.02 GB]
+[    12.8 s]   nullmodp: cached result /path/to/scratch/BFSS/su4/runs/L10-n26/post_g/nullmodp_6e66259dea5ad989.out
+[    13.2 s] affine space mod p: 991 free directions (5.5 s) [rss 2.95 GB, peak 3.38 GB]
+[    13.2 s] resumed: 904 free directions, 5131 rows in 454 blocks [rss 2.95 GB, peak 3.38 GB]
+[    15.2 s] probe 2g >= 20: none (empty, 2.0 s) [rss 3.08 GB, peak 3.78 GB]
+[    17.2 s] probe 2g >= 17: none (empty, 2.0 s) [rss 3.08 GB, peak 3.78 GB]
+[    19.2 s] probe 2g >= 16: none (empty, 2.0 s) [rss 3.08 GB, peak 3.78 GB]
+[    21.0 s] probe 2g >= 14: none (empty, 1.9 s) [rss 3.08 GB, peak 3.78 GB]
+[    22.9 s] probe 2g >= 12: none (empty, 1.9 s) [rss 3.08 GB, peak 3.78 GB]
+[    24.7 s] probe 2g >= 11: none (empty, 1.7 s) [rss 3.11 GB, peak 3.78 GB]
+[    26.4 s] probe 2g >= 10: none (empty, 1.7 s) [rss 3.07 GB, peak 3.78 GB]
+[   296.6 s]   probe 2g >= 8: basis of 216 vectors on 5997 keys to 1024 bits: LU (5781 x 5781) at 384 bits 131 s, 5 refinements 112 s, residual 1083 -> 84 bits (first gain 278), last correction 0 bits, status 0
+[   947.9 s]   probe 1 (orthonormal basis to 1024 bits; echelon entries to 2^33, 30 bits lost): 216 variables, support 5997, 412 blocks, pdFEAS, value 1.000000e+00
+[   947.9 s]   probe 1: diagonal / block's largest at the optimum, log10 histogram (bin: rows) -36:1 -7:1 -3:1 -2:178 -1:3135 0:418; zero rule 1e-05
+[   948.1 s]   probe 1: 2 rows in 2 blocks have a zero diagonal at the optimum: the probe again inside that face
+[  1219.3 s]   probe 2g >= 8: basis of 209 vectors on 5997 keys to 1024 bits: LU (5788 x 5788) at 384 bits 133 s, 5 refinements 111 s, residual 1084 -> 82 bits (first gain 273), last correction 0 bits, status 0
+[  1820.5 s]   probe 2 (orthonormal basis to 1024 bits; echelon entries to 2^33, 30 bits lost): 209 variables, support 5997, 412 blocks, pFEAS, value 1.000000e+00
+[  1820.6 s]   probe 2: diagonal / block's largest at the optimum, log10 histogram (bin: rows) -3:1 -2:196 -1:3117 0:418; zero rule 1e-05
+[  1861.8 s]   probe 2: one exact vector by Dixon lifting (96 bits): 1331 steps (cap 16970), denominator 18606 bits, numerators to 18756 bits, 12 + 0 s, 0 retries, status 0
+[  1862.3 s]   probe 2: direction on 5997 keys, integer entries up to 18756 bits
+[  1866.6 s] probe 2g >= 8: direction accepted (209-dim (basis to 1024 bits), support 5997, 412 blocks), 5997 keys, 3466 rows projected (1840.2 s) [rss 5.51 GB, peak 8.74 GB]
+[  1870.3 s]   then: 0 kernel rows, 581 lineality; free directions 323; totals {'kernel_rows': 125, 'lineality': 668, 'recession': 6, 'recession_rows': 6407}
+[  1870.3 s]   state saved (after direction 6)
+[  1870.7 s] probe 2g >= 20: none (empty, 0.4 s) [rss 5.45 GB, peak 8.74 GB]
+[  1871.1 s] probe 2g >= 17: none (empty, 0.4 s) [rss 5.45 GB, peak 8.74 GB]
+[  1871.5 s] probe 2g >= 16: none (empty, 0.4 s) [rss 5.45 GB, peak 8.74 GB]
+[  1872.7 s] probe 2g >= 14: none (empty, 1.2 s) [rss 5.45 GB, peak 8.74 GB]
+[  1873.9 s] probe 2g >= 12: none (empty, 1.2 s) [rss 5.45 GB, peak 8.74 GB]
+[  1874.8 s] probe 2g >= 11: none (empty, 0.9 s) [rss 5.45 GB, peak 8.74 GB]
+[  1875.6 s] probe 2g >= 10: none (empty, 0.8 s) [rss 5.45 GB, peak 8.74 GB]
+[  1875.9 s] probe 2g >= 8: none (empty, 0.3 s) [rss 5.45 GB, peak 8.74 GB]
+[  1876.3 s] probe 2g >= 7: none (conditions leave nothing (862 zero rows), 0.4 s) [rss 5.45 GB, peak 8.74 GB]
+[  1877.1 s]   probe 2g >= 6: exact basis of 5 vectors on 19 keys, entries up to 13 bits
+[  1878.2 s]   probe 3 round 0: 5 variables, 111 blocks, pdOPT, value 1.000000e+00
+[  1878.3 s]   probe 3 round 0: direction on 19 keys, integer entries up to 97 bits
+[  1878.4 s] probe 2g >= 6: direction accepted (5-dim (exact basis), support 19, 111 blocks), 19 keys, 550 rows projected (2.1 s) [rss 5.45 GB, peak 8.74 GB]
+[  1879.3 s]   then: 0 kernel rows, 5 lineality; free directions 318; totals {'kernel_rows': 125, 'lineality': 673, 'recession': 7, 'recession_rows': 6957}
+[  1879.3 s]   state not saved (after direction 7): the last one is 9 s old
+[  1879.7 s] probe 2g >= 20: none (empty, 0.4 s) [rss 5.45 GB, peak 8.74 GB]
+[  1880.1 s] probe 2g >= 17: none (empty, 0.4 s) [rss 5.45 GB, peak 8.74 GB]
+[  1880.4 s] probe 2g >= 16: none (empty, 0.4 s) [rss 5.45 GB, peak 8.74 GB]
+[  1881.6 s] probe 2g >= 14: none (empty, 1.2 s) [rss 5.45 GB, peak 8.74 GB]
+[  1882.8 s] probe 2g >= 12: none (empty, 1.2 s) [rss 5.45 GB, peak 8.74 GB]
+[  1883.6 s] probe 2g >= 11: none (empty, 0.9 s) [rss 5.45 GB, peak 8.74 GB]
+[  1884.5 s] probe 2g >= 10: none (empty, 0.8 s) [rss 5.45 GB, peak 8.74 GB]
+[  1884.8 s] probe 2g >= 8: none (empty, 0.3 s) [rss 5.45 GB, peak 8.74 GB]
+[  1885.2 s] probe 2g >= 7: none (conditions leave nothing (562 zero rows), 0.4 s) [rss 5.45 GB, peak 8.74 GB]
+[  1885.6 s] probe 2g >= 6: none (conditions leave nothing (562 zero rows), 0.4 s) [rss 5.45 GB, peak 8.74 GB]
+[  1885.9 s] probe 2g >= 5: none (conditions leave nothing (671 zero rows), 0.3 s) [rss 5.45 GB, peak 8.74 GB]
+[  1887.5 s]   probe 2g >= 4: exact basis of 54 vectors on 414 keys, entries up to 404 bits
+[  1888.7 s]   probe 4 round 0: 54 variables, 120 blocks, pdOPT, value 1.311905e-12
+[  1888.7 s] probe 2g >= 4: none (54-dim (exact basis), support 414, 120 blocks, 2.8 s) [rss 5.45 GB, peak 8.74 GB]
+[  1889.2 s] probe 2g >= 3: none (54-dim, support 414: the same subspace as a probe above (none), 0.5 s) [rss 5.45 GB, peak 8.74 GB]
+[  2336.3 s]   probe 2g >= 2: basis of 296 vectors on 7285 keys to 1024 bits: LU (6989 x 6989) at 384 bits 231 s, 6 refinements 188 s, residual 1083 -> 44 bits (first gain 253), last correction 0 bits, status 0
+[     0.5 s] /path/to/scratch/BFSS/su4/runs/L10-n26/sdp_x2max.bin: 8011 keys, unit 0, 652 blocks [rss 0.05 GB, peak 0.05 GB]
+[     0.6 s] key growth 2g: {np.int64(0): np.int64(5), np.int64(1): np.int64(8), np.int64(2): np.int64(248), np.int64(3): np.int64(6), np.int64(4): np.int64(118), np.int64(5): np.int64(1007), np.int64(6): np.int64(21), np.int64(7): np.int64(110), np.int64(8): np.int64(2698), np.int64(10): np.int64(174), np.int64(11): np.int64(1770), np.int64(12): np.int64(13), np.int64(14): np.int64(1593), np.int64(16): np.int64(48), np.int64(17): np.int64(2), np.int64(20): np.int64(190)} [rss 0.05 GB, peak 0.05 GB]
+[     0.7 s] resume from /path/to/scratch/BFSS/su4/runs/L10-n26/post_g/kfr_state.pkl (after direction 6): 254 blocks, 668 cuts, {'kernel_rows': 125, 'lineality': 668, 'recession': 6, 'recession_rows': 6407} [rss 0.08 GB, peak 0.08 GB]
+[     0.8 s] blocks made real: 948520 records, rows 1665 [rss 0.10 GB, peak 0.10 GB]
+[     7.6 s] equality rows read from /path/to/scratch/BFSS/su4/runs/L10-n26/post_g/kfr_erows.pkl [rss 1.29 GB, peak 1.42 GB]
+[     7.6 s] 7019 equality rows; observables x2 (1 keys), kinetic_per_component (1 keys) [rss 1.29 GB, peak 1.42 GB]
+[    13.6 s]   nullmodp: cached result /path/to/scratch/BFSS/su4/runs/L10-n26/post_g/nullmodp_6e66259dea5ad989.out
+[    13.9 s] affine space mod p: 991 free directions (6.4 s) [rss 1.35 GB, peak 1.78 GB]
+[    14.0 s] resumed: 323 free directions, 1665 rows in 254 blocks [rss 1.31 GB, peak 1.78 GB]
+[    14.3 s] probe 2g >= 20: none (empty, 0.4 s) [rss 1.44 GB, peak 1.78 GB]
+[    14.7 s] probe 2g >= 17: none (empty, 0.3 s) [rss 1.47 GB, peak 1.78 GB]
+[    15.0 s] probe 2g >= 16: none (empty, 0.4 s) [rss 1.47 GB, peak 1.78 GB]
+[    16.2 s] probe 2g >= 14: none (empty, 1.1 s) [rss 1.45 GB, peak 1.78 GB]
+[    17.3 s] probe 2g >= 12: none (empty, 1.1 s) [rss 1.45 GB, peak 1.78 GB]
+[    18.1 s] probe 2g >= 11: none (empty, 0.8 s) [rss 1.47 GB, peak 1.78 GB]
+[    18.9 s] probe 2g >= 10: none (empty, 0.8 s) [rss 1.47 GB, peak 1.78 GB]
+[    19.2 s] probe 2g >= 8: none (empty, 0.3 s) [rss 1.44 GB, peak 1.78 GB]
+[    19.6 s] probe 2g >= 7: none (conditions leave nothing (862 zero rows), 0.4 s) [rss 1.44 GB, peak 1.78 GB]
+[    20.5 s]   probe 2g >= 6: exact basis of 5 vectors on 19 keys, entries up to 13 bits
+[    21.6 s]   probe 1 round 0: 5 variables, 111 blocks, pdOPT, value 1.000000e+00
+[    21.6 s]   probe 1 round 0: direction on 19 keys, integer entries up to 97 bits
+[    21.8 s] probe 2g >= 6: direction accepted (5-dim (exact basis), support 19, 111 blocks), 19 keys, 550 rows projected (2.2 s) [rss 1.44 GB, peak 1.78 GB]
+[    22.3 s]   then: 0 kernel rows, 5 lineality; free directions 318; totals {'kernel_rows': 125, 'lineality': 673, 'recession': 7, 'recession_rows': 6957}
+[    22.4 s]   state saved (after direction 7)
+[    22.7 s] probe 2g >= 20: none (empty, 0.4 s) [rss 1.44 GB, peak 1.78 GB]
+[    23.1 s] probe 2g >= 17: none (empty, 0.4 s) [rss 1.44 GB, peak 1.78 GB]
+[    23.5 s] probe 2g >= 16: none (empty, 0.4 s) [rss 1.44 GB, peak 1.78 GB]
+[    24.6 s] probe 2g >= 14: none (empty, 1.1 s) [rss 1.45 GB, peak 1.78 GB]
+[    25.8 s] probe 2g >= 12: none (empty, 1.2 s) [rss 1.45 GB, peak 1.78 GB]
+[    26.5 s] probe 2g >= 11: none (empty, 0.8 s) [rss 1.48 GB, peak 1.78 GB]
+[    27.3 s] probe 2g >= 10: none (empty, 0.8 s) [rss 1.48 GB, peak 1.78 GB]
+[    27.6 s] probe 2g >= 8: none (empty, 0.3 s) [rss 1.45 GB, peak 1.78 GB]
+[    28.0 s] probe 2g >= 7: none (conditions leave nothing (562 zero rows), 0.4 s) [rss 1.44 GB, peak 1.78 GB]
+[    28.4 s] probe 2g >= 6: none (conditions leave nothing (562 zero rows), 0.4 s) [rss 1.44 GB, peak 1.78 GB]
+[    28.6 s] probe 2g >= 5: none (conditions leave nothing (671 zero rows), 0.3 s) [rss 1.47 GB, peak 1.78 GB]
+[    30.3 s]   probe 2g >= 4: exact basis of 54 vectors on 414 keys, entries up to 404 bits
+[    31.6 s]   probe 2 round 0: 54 variables, 120 blocks, pdOPT, value 1.311905e-12
+[    31.6 s] probe 2g >= 4: none (54-dim (exact basis), support 414, 120 blocks, 3.0 s) [rss 1.50 GB, peak 1.78 GB]
+[    32.0 s] probe 2g >= 3: none (54-dim, support 414: the same subspace as a probe above (none), 0.4 s) [rss 1.50 GB, peak 1.78 GB]
+[   474.0 s]   probe 2g >= 2: basis of 296 vectors on 7285 keys to 1024 bits: LU (6989 x 6989) at 384 bits 239 s, 6 refinements 175 s, residual 1093 -> 71 bits (first gain 253), last correction 0 bits, status 0
+[  1305.7 s]   probe 3 (orthonormal basis to 1024 bits; echelon entries to 2^41, 19 bits lost): 296 variables, support 7285, 164 blocks, pFEAS, value 1.000000e+00
+[  1305.7 s]   probe 3: diagonal / block's largest at the optimum, log10 histogram (bin: rows) -40:16 -39:44 -38:1 -28:222 -27:49 -26:4 -25:27 -24:8 -16:10 -15:23 -14:7 -13:4 -12:30 -11:3 -5:12 -4:71 -3:62 -2:26 -1:152 0:144; zero rule 1e-05
+[  1306.0 s]   probe 3: 483 rows in 131 blocks have a zero diagonal at the optimum: the probe again inside that face
+[  1602.1 s]   probe 2g >= 2: basis of 8 vectors on 6778 keys to 1024 bits: LU (6770 x 6770) at 384 bits 232 s, 6 refinements 33 s, residual 1090 -> 67 bits (first gain 252), last correction 0 bits, status 0
+[  1610.0 s]   probe 4 (orthonormal basis to 1024 bits; echelon entries to 2^38, 4 bits lost): 8 variables, support 6778, 11 blocks, pdFEAS, value 1.000000e+00
+[  1610.0 s]   probe 4: diagonal / block's largest at the optimum, log10 histogram (bin: rows) -1:11 0:13; zero rule 1e-05
+[  1686.1 s]   probe 4: one exact vector by Dixon lifting (96 bits): 1831 steps (cap 13306), denominator 25269 bits, numerators to 25409 bits, 23 + 0 s, 0 retries, status 0
+[  1686.8 s]   probe 4: direction on 6778 keys, integer entries up to 25409 bits
+[  1688.0 s] probe 2g >= 2: direction accepted (8-dim (basis to 1024 bits), support 6778, 11 blocks), 6778 keys, 21 rows projected (1656.0 s) [rss 5.17 GB, peak 9.80 GB]
+[  1688.7 s]   then: 0 kernel rows, 37 lineality; free directions 281; totals {'kernel_rows': 125, 'lineality': 710, 'recession': 8, 'recession_rows': 6978}
+[  1688.8 s]   state saved (after direction 8)
+[  1689.1 s] probe 2g >= 20: none (empty, 0.3 s) [rss 5.16 GB, peak 9.80 GB]
+[  1689.4 s] probe 2g >= 17: none (empty, 0.3 s) [rss 5.16 GB, peak 9.80 GB]
+[  1690.6 s] probe 2g >= 16: none (empty, 1.3 s) [rss 5.16 GB, peak 9.80 GB]
+[  1691.7 s] probe 2g >= 14: none (empty, 1.0 s) [rss 5.16 GB, peak 9.80 GB]
+[  1692.7 s] probe 2g >= 12: none (empty, 1.0 s) [rss 5.16 GB, peak 9.80 GB]
+[  1693.4 s] probe 2g >= 11: none (empty, 0.7 s) [rss 5.16 GB, peak 9.80 GB]
+[  1694.1 s] probe 2g >= 10: none (empty, 0.7 s) [rss 5.16 GB, peak 9.80 GB]
+[  1694.4 s] probe 2g >= 8: none (empty, 0.3 s) [rss 5.16 GB, peak 9.80 GB]
+[  1694.8 s] probe 2g >= 7: none (conditions leave nothing (546 zero rows), 0.3 s) [rss 5.16 GB, peak 9.80 GB]
+[  1695.1 s] probe 2g >= 6: none (conditions leave nothing (546 zero rows), 0.3 s) [rss 5.16 GB, peak 9.80 GB]
+[  1695.2 s] probe 2g >= 5: none (conditions leave nothing (546 zero rows), 0.2 s) [rss 5.16 GB, peak 9.80 GB]
+[  1696.8 s]   probe 2g >= 4: exact basis of 54 vectors on 414 keys, entries up to 404 bits
+[  1697.9 s]   probe 5 round 0: 54 variables, 120 blocks, pdOPT, value 1.311905e-12
+[  1697.9 s] probe 2g >= 4: none (54-dim (exact basis), support 414, 120 blocks, 2.7 s) [rss 5.16 GB, peak 9.80 GB]
+[  1698.2 s] probe 2g >= 3: none (54-dim, support 414: the same subspace as a probe above (none), 0.3 s) [rss 5.16 GB, peak 9.80 GB]
+[  2140.3 s]   probe 2g >= 2: basis of 259 vectors on 7248 keys to 1024 bits: LU (6989 x 6989) at 384 bits 249 s, 6 refinements 165 s, residual 1091 -> 44 bits (first gain 254), last correction 0 bits, status 0
+[  2744.0 s]   probe 6 (orthonormal basis to 1024 bits; echelon entries to 2^41, 19 bits lost): 259 variables, support 7248, 163 blocks, pdOPT, value 1.161445e-14
+[  2744.7 s] probe 2g >= 2: none (259-dim (basis to 1024 bits), support 7248, 163 blocks, value 1.161e-14, 1046.5 s) [rss 5.17 GB, peak 9.90 GB]
+[  2745.7 s] probe 2g >= 1: none (259-dim, support 7248: the same subspace as a probe above (none), 0.9 s) [rss 5.17 GB, peak 9.90 GB]
+[  2746.6 s] probe 2g >= 0: none (259-dim, support 7248: the same subspace as a probe above (none), 0.9 s) [rss 5.17 GB, peak 9.90 GB]
+[  2746.6 s] done: {'kernel_rows': 125, 'lineality': 710, 'recession': 8, 'recession_rows': 6978}; 281 free directions, 219 blocks, 1094 rows [rss 5.17 GB, peak 9.90 GB]
+[  2746.6 s] every probe was decided (exact basis, or a basis to --hp-bits bits with an exact direction) [rss 5.17 GB, peak 9.90 GB]
+[  2746.6 s]   state saved (final)

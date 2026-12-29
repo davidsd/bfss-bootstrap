@@ -1,0 +1,34 @@
+#!/bin/bash
+#SBATCH -A ACCOUNT -p large-shared --nodes=1 --ntasks-per-node=1 --cpus-per-task=64 --mem=600G -t 6:00:00
+#SBATCH -J su3KX
+#SBATCH -o /path/to/scratch/BFSS/su3/logs/%x_%j.out
+# su3kx_exp.sb (2026-11-29): the SU(3) L12 scan SDP from the reduced state (kfr2 v18's final state,
+# confirmed by v19 at 2g >= 12: 1,822 variables, 579 blocks, 23,380 rows) with the high-precision affine map
+# (post_exp/affine.npz): kexport_hp2.py + hpmap (__float128 sums, 30 digits). About 2.57e9 SDPA entries, ~130 GB of
+# text. Memory: the state in Python (~100 GB) + hpmap's records (98 GB) + a block's entries and text per thread.
+# Output: runs/L12-e7/post_k8/kx/ (problem_exact.dat-s, objective_x.txt, objective_y.txt, blocks.map, kexport.log):
+# bulk, regenerable from the state; deleted once the scans have their own cache. hp_sdpa.in (98 GB) is removed by
+# the script itself. One process at a time (Python, then hpmap with Python waiting), 64 threads on one package.
+set -uo pipefail
+ulimit -c 0
+X=/path/to/scratch/BFSS/su3; R=$X/runs/L12-e7; O=$R/post_k8; K2=$X/kfr2v19
+PY=/path/to/scratch/delta_sdpb/py312/bin/python3.12
+[ -s $O/kfr_state.pkl ] && [ -s $R/post_exp/affine.npz ] && [ -x $K2/hpmap ] || { echo "missing inputs"; exit 3; }
+A=$(grep Cpus_allowed_list /proc/self/status | cut -f2)
+PK=$(lscpu -p=CPU,SOCKET | grep -v '^#' | awk -F, -v a="$A" '
+  BEGIN{n=split(a,r,","); for(i=1;i<=n;i++){m=split(r[i],b,"-"); lo=b[1]; hi=(m==2?b[2]:b[1]); for(c=lo;c<=hi;c++) ok[c]=1}}
+  ($1 in ok){k[$2]++} END{best=-1; top=0; for(s in k) if(k[s]>top){top=k[s]; best=s} print best+0}')
+read -r LIST N < <(lscpu -p=CPU,SOCKET | grep -v '^#' | awk -F, -v a="$A" -v pk=$PK '
+  BEGIN{n=split(a,r,","); for(i=1;i<=n;i++){m=split(r[i],b,"-"); lo=b[1]; hi=(m==2?b[2]:b[1]); for(c=lo;c<=hi;c++) ok[c]=1}}
+  ($1 in ok) && $2==pk {l=(l==""?$1:l","$1); k++} END{print l, k+0}')
+TH=$N
+echo "start $(date) host $(hostname) job $SLURM_JOB_ID; package $PK: $TH cores; state $(ls -la --time-style=+%F_%T $O/kfr_state.pkl | awk '{print $5, $6}'); affine $(md5sum < $R/post_exp/affine.npz | cut -c1-12)"
+[ "$TH" -ge 16 ] || { echo "refusing: only $TH cores in package $PK"; exit 64; }
+export OMP_NUM_THREADS=$TH OPENBLAS_NUM_THREADS=$TH PYTHONPATH=$K2 MALLOC_ARENA_MAX=4
+mkdir -p $O/kx
+numactl --physcpubind=$LIST /usr/bin/time -v $PY $K2/kexport_hp2.py $O/kfr_state.pkl $O/kx --hpmap $K2/hpmap --threads $TH \
+  --affine $R/post_exp/affine.npz > $O/kexport.log 2> $O/kexport.err
+rc=$?; echo "kexport exit=$rc $(date)"
+tail -5 $O/kexport.log; grep -hE "Elapsed|Maximum res" $O/kexport.err
+ls -la $O/kx
+echo "end $(date)"

@@ -1,0 +1,124 @@
+# LOCAL TEST VARIANT (not part of the repository): sym_qm_d6 plus the Spin(5) rotation generators Jrot (bfss.model's,
+# with Spin(5) indices), their quadratic Casimir Cas (l1 (l1 + 3) + l2 (l2 + 1) on the irrep (l1, l2), 4 on the vector),
+# the Cartan charges L12, L34, and a state written as an extremal-weight vector of a Spin(5) irrep lambda, which pins
+# the irrep sharply from level 6. The state is the projector on the gauge-invariant vectors with L12 = l1, L34 = l2 (the
+# Cartan charges, eigenvalues +-1 on the vector) and Cas = c2(lambda); it is invariant under the torus T = SO(2) x SO(2)
+# (the subgroup below) and commutes with H, L12, L34 and Cas. On the weight space (l1, l2) the operator identity Cas =
+# L12^2 + L34^2 + 2 rho.L + 2 sum_{a>0} E_a^dag E_a gives Cas >= c2(lambda), with equality exactly on highest-weight
+# vectors, so <Cas> = c2 with the charges forces <E_a^dag E_a> = 0 by positivity.
+# K0 maps the charges to their negatives and is not declared; K24 = K0 o R24(pi) fixes them and is (moments real as
+# with K0 in bfss.model). C is a gauge rotation at N = 2 and is not declared.
+model sym_qm_d6_hw
+
+parameter N : integer
+parameter cas : rational
+parameter l1 : rational
+parameter l2 : rational
+
+group spin  : Spin(5) role=global
+group gauge : SU(N)   role=gauge
+rep V = spin.vector
+rep S = spin.spinor                       # real, 8 components
+rep C = spin.commutant                    # 3 quaternion units: SU(2)_R
+rep A = gauge.adjoint
+
+letter X   : boson   real rep=(V, A) weight=2 dagger=+1
+letter Pi  : boson   real rep=(V, A) weight=4 dagger=-1
+letter psi : fermion real rep=(S, A) weight=3 dagger=+1
+
+bracket X Pi = 1
+bracket Pi X = -1
+bracket psi psi = 2
+
+operator Q[al: S] odd antihermitian = - Gamma[I](al, be) Tr(Pi[I] psi[be])
+    + 1/4 GammaAS[I, J](al, be) Tr(X[I] X[J] psi[be])
+
+operator H even hermitian = - Tr(Pi[I] Pi[I])
+    - 1/16 Tr(X[I] X[J] X[I] X[J])
+    + 1/16 Tr(X[I] X[I] X[J] X[J])
+    - 1/8 Gamma[I](al, be) Tr(psi[al] X[I] psi[be])
+    + 1/8 Gamma[I](al, be) Tr(psi[al] psi[be] X[I])
+
+operator G[a: A] even hermitian = Tr([X[J], Pi[J]] Dual[a])
+    - 1/2 Tr(psi[ga] psi[ga] Dual[a])
+
+operator R[r: C] even hermitian = - 1/8 i Commutant[r](al, be) Tr(psi[al] psi[be])
+
+operator Jrot[I: V, K: V] even antihermitian = Tr(X[I] Pi[K]) - Tr(X[K] Pi[I])
+    - 1/8 GammaAS[I, K](al, be) Tr(psi[al] psi[be])
+
+operator Cas even hermitian = - 1/2 Jrot[I, K] Jrot[I, K]
+
+tensor P12[I: V, K: V] = { [1, 1]: 1, [2, 2]: 1 }
+tensor P34[I: V, K: V] = { [3, 3]: 1, [4, 4]: 1 }
+tensor e12[I: V, K: V] = { [1, 2]: 1, [2, 1]: -1 }
+tensor e34[I: V, K: V] = { [3, 4]: 1, [4, 3]: -1 }
+tensor R24[I: V, K: V] = { [1, 1]: 1, [2, 2]: -1, [3, 3]: 1, [4, 4]: -1, [5, 5]: 1 }
+tensor u1[I: V] = { [1]: 1 }
+tensor u2[I: V] = { [2]: 1 }
+tensor u3[I: V] = { [3]: 1 }
+tensor u5[I: V] = { [5]: 1 }
+tensor u4[I: V] = { [4]: 1 }
+tensor S24[al: S, be: S] = u2[I] u4[K] GammaAS[I, K](al, be)
+operator L12 even hermitian = - 1/2 i e12[I, K] Jrot[I, K]
+operator L34 even hermitian = - 1/2 i e34[I, K] Jrot[I, K]
+operator L12sq even hermitian = L12 L12
+operator J15sq even hermitian = - u1[I] u5[K] u1[L] u5[M] Jrot[I, K] Jrot[L, M]
+operator J35sq even hermitian = - u3[I] u5[K] u3[L] u5[M] Jrot[I, K] Jrot[L, M]
+operator J13sq even hermitian = - u1[I] u3[K] u1[L] u3[M] Jrot[I, K] Jrot[L, M]
+operator EE even hermitian = Cas - L12 L12 - L34 L34 - 3 L12 - L34    # 2 sum_{a>0} E_a^dag E_a
+
+hamiltonian H
+supercharges Q
+gauge_generators G
+global_generators R, Jrot
+
+closure {Q[al], Q[be]} = -2 delta[al, be] H - Gamma[L](al, be) X[L, a] G[a]
+closure [Jrot[I, K], Q[al]] = 1/2 GammaAS[I, K](al, be) Q[be]
+
+symmetry fermion_parity
+symmetry gradings solve
+# K0 composed with the rotation by pi in the (2, 4) plane: fixes L12, L34 and Cas
+symmetry antiunitary K24 { X: -1 * R24(V), Pi: -1 * R24(V), psi: +1 * S24(S) }
+
+observable x2 = 1/(18 N^2) Tr(X[I] X[I])                       # sq: X.X/36 at N = 2
+observable K = - 1/(9 N^2) Tr(Pi[I] Pi[I])                      # sq: -Pi.Pi/72 at N = 2
+observable energy = H
+observable l12 = L12                                            # l1 on the state
+observable l12sq = L12sq                                        # l1^2 on the state
+observable cas2 = Cas                                           # cas on the state
+observable j15sq = J15sq + u2[I] u5[K] u2[L] u5[M] Jrot[I, K] Jrot[L, M]     # -J15^2 - J25^2: charge (+-1, 0)
+observable j35sq = J35sq + u4[I] u5[K] u4[L] u5[M] Jrot[I, K] Jrot[L, M]     # -J35^2 - J45^2: charge (0, +-1)
+observable j13sq = J13sq                                        # -J13^2: charges (+-1, +-1)
+observable oxa = P12[I, K] Tr(X[I] X[K])                       # sector X^2
+observable oxb = u5[I] u5[K] Tr(X[I] X[K])                      # sector X^2
+observable oxe = e12[I, K] Tr(X[I] Pi[K])                       # sector X Pi (antihermitian, J-even)
+observable opp = P12[I, K] Tr(Pi[I] Pi[K])                      # sector Pi^2
+operator Jb[I: V, K: V] even antihermitian = Tr(X[I] Pi[K]) - Tr(X[K] Pi[I])
+observable oj15b = - u1[I] u5[K] u1[L] u5[M] Jb[I, K] Jb[L, M] - u2[I] u5[K] u2[L] u5[M] Jb[I, K] Jb[L, M]
+observable ee = EE                                              # >= 0; 0 on highest-weight vectors
+
+state weight {
+  gauge singlet
+  subgroup T = stabilizer(P12, P34, e12, e34)
+  charge L12 = l1
+  charge L34 = l2
+  charge Cas = cas
+}
+
+# diagnosis states (local): the torus alone, and the charges without the Casimir
+state torus {
+  gauge singlet
+  subgroup T = stabilizer(P12, P34, e12, e34)
+}
+
+state charges {
+  gauge singlet
+  subgroup T = stabilizer(P12, P34, e12, e34)
+  charge L12 = l1
+  charge L34 = l2
+}
+
+state plain {
+  gauge singlet
+}

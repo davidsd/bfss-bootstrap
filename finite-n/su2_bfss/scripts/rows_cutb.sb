@@ -1,0 +1,53 @@
+#!/bin/bash
+#SBATCH -J su2-rowscutb -A ACCOUNT -p shared --nodes=1 --ntasks-per-node=1 --cpus-per-task=64 --mem=120G -t 05:00:00
+#SBATCH -o /path/to/scratch/BFSS/su2/logs/%x_%j.out
+# SU(2) runs 2026-11-28: the L16 rows payload with the multiplier-growth cut, option (b) of PROGRESS 05:05: the
+# selection run again among the relations under the cut (gram_bench.e8: MQM_VALLEY=999,Q2,H2 MQM_VALLEY_ALL_SIDES=1,
+# every dynamical family, both sides), the newly selected rows made exact here (at most as many as option (a)
+# dropped: a greedy basis keeps every old row that is still a candidate), payload -> runs/L16cut/cache_b_q$Q2h$H2.
+set -u
+ulimit -c 0
+Q2=${Q2:-20}; H2=${H2:-22}
+source /etc/profile.d/modules.sh; module load slurm 2>/dev/null
+E=/path/to/scratch/BFSS/su2; BIN=$E/engine_e8/bin/gram_bench.e8
+R=$E/runs/L16rows; C=$E/runs/L16cut; KEYS=keys_87c26216e65a4b65_65e5501b5fc96b56.bin
+T=/scratch/$USER/job_$SLURM_JOB_ID
+mkdir -p $C/log $C/exact_b $C/exactres_b $T/item0
+# exact rows of an earlier run of this job (a restart after the time limit)
+export LD_LIBRARY_PATH=$E/engine/lib LANG=C MQM_PROGRESS=1
+# one package: the allowed CPUs of the package that has most of them
+CPUS=$(python3 - <<'PY'
+import os, collections
+pk = collections.defaultdict(list)
+for c in os.sched_getaffinity(0):
+    pk[open('/sys/devices/system/cpu/cpu%d/topology/physical_package_id' % c).read().strip()].append(c)
+print(','.join(str(c) for c in sorted(max(pk.values(), key=len))))
+PY
+)
+NT=$(echo $CPUS | tr ',' '\n' | wc -l)
+Qd=$T/digest_probe; mkdir -p $Qd
+MQM_ITEM_CACHE=$Qd MQM_STOP_AFTER=keys $BIN bfss N=2 4 1 vacuum > /dev/null 2>&1
+D=$(ls $Qd); rm -rf $Qd
+[ -n "$D" ] || { echo "no digest"; exit 2; }
+mkdir -p $T/item0/$D
+echo "start $(date) node $(hostname) threads $NT cpus $CPUS digest $D binary $(md5sum < $BIN | cut -c1-12)"
+# the whole item cache = the seed (contexts, keys, spaces, 415 jobs; one folder deep) + the later jobs and exact rows
+tar xf $R/seed_items.tar -C $T/item0/$D --strip-components=1 || exit 3
+tar xf $R/items_56063976.tar -C $T/item0/$D || exit 3
+rsync -a --ignore-existing --include="exactrow_*.txt" --exclude="*" $R/exact/ $T/item0/$D/
+rsync -a --ignore-existing --include="exactrow_*.txt" --exclude="*" $C/exact_b/ $T/item0/$D/
+( while sleep 600; do rsync -a --compare-dest=$R/exact/ --include="exactrow_*.txt" --exclude="*" $T/item0/$D/ $C/exact_b/ 2>/dev/null; done ) &
+echo "item cache: $(ls $T/item0/$D | wc -l) files, jobs $(ls $T/item0/$D | grep -c ^rowsjob_), contexts $(ls $T/item0/$D | grep -c ^context_), exact rows $(ls $T/item0/$D | grep -c ^exactrow_), $(du -sh $T/item0 | cut -f1); $(date)"
+stamp() { gawk '{print strftime("%m-%d %H:%M:%S"), $0; fflush()}'; }
+COMMON="MQM_ITEM_CACHE=$T/item0 MQM_SYM_THREADS=$NT OMP_NUM_THREADS=$NT MQM_FLINT_THREADS=$NT MQM_ROWS_ACCEPT_PARTIAL=0.01 MQM_STOP_AFTER=rows MQM_ROWS_INV_CACHE=$R/pinv MQM_POINT_BLOCK=4"
+O=$C/log/payload_b_q${Q2}h${H2}; mkdir -p $C/cache_b_q${Q2}h${H2}
+[ -e $C/cache_b_q${Q2}h${H2}/$KEYS ] || ln -s $R/cache/$KEYS $C/cache_b_q${Q2}h${H2}/$KEYS
+env $COMMON MQM_STAGE_CACHE=$C/cache_b_q${Q2}h${H2} MQM_VALLEY=999,$Q2,$H2 MQM_VALLEY_ALL_SIDES=1 MQM_DEBUG_GRID=1 MQM_ROWS_EXACT_RESIDUES=$C/exactres_b MQM_ROWS_SELECTION=$C/selection_b_q${Q2}h${H2}.txt \
+  MQM_ROWS_DUMP_CANDIDATES=$C/candidates_b_q${Q2}h${H2}.tsv \
+  taskset -c $CPUS /usr/bin/time -v $BIN bfss N=2 16 64 vacuum > $O.out 2> >(stamp > $O.err)
+echo "payload exit=$? $(date)"; sleep 2
+grep -E "valley|selection|exact|open rows|rows evaluated|imaginary|payload|what\(\)|Elapsed|Maximum res" $O.err | grep -v PARTIAL | tail -30 | cut -c1-260
+# the new exact rows, kept on Lustre for later runs
+rsync -a --compare-dest=$R/exact/ --include="exactrow_*.txt" --exclude="*" $T/item0/$D/ $C/exact_b/
+echo "exact rows now $(ls $T/item0/$D | grep -c ^exactrow_), new ones kept in $C/exact_b: $(ls $C/exact_b | wc -l)"
+ls -la $C/cache_b_q${Q2}h${H2}/; md5sum $C/cache_b_q${Q2}h${H2}/rows_*.bin

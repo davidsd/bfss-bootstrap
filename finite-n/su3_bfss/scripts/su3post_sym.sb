@@ -1,0 +1,78 @@
+#!/bin/bash
+#SBATCH --nodes=1 --ntasks-per-node=1
+#SBATCH -o /path/to/scratch/BFSS/su3/logs/%x_%j.out
+# 2026-11-26: everything between the rows payload and the scan, at LEVEL, on one AMD node:
+#  package 1: kaffine.py -- the affine space of the exact rows at 256 bits (nullmodp + hpnull: FLINT nfloat LU), the rows
+#             payload only, so it starts at once;
+#  package 0: the Gram step in key coordinates + prepare (gram_bench, no elimination; skipped if prep/ exists), then
+#             kfr.py -- the engine's reductions in key coordinates (common kernels, lineality cut at free keys, graded
+#             recession probes; mod p + small exact pieces);
+#  then kexport_hp.py --affine: the reduced SDP with the high-precision map, entries in __float128 (hpmap), 30 digits:
+#  post/kx/problem_exact.dat-s + objective_x/y.txt for svscan.py. Validated at SU(3) L10 (the exact island to ~1e-15).
+# A resubmission continues: prep/ and post/affine.npz kept, kfr --resume from its last checkpoint.
+# 2026-11-27: KAFFINE=wait -- no kaffine here: another job's (still running) map is awaited before the export (its
+# post/kaffine.log 'kaffine exit=' line). L12 614400's Gram step was OOM-killed beside its kaffine (150 + 86 GB on one
+# 244 GB cgroup); the Gram, prepare and kfr then ran alone on another node while 614400 finished the map.
+# 2026-11-27: ITEMC=<dir> -- another item cache, for a second Gram run beside one that writes $D/item_cache (both append
+# to a sector's gramrow file and trim it on reading): L12 616xxx (tag e7h, H200 node) beside 615839; its item cache
+# links the finished items of $D/item_cache and starts from a copy of the running sector's gramrow file.
+# usage: sbatch -J su3Q<L> -p amdq -c 64 --mem=250000M -t 24:00:00 su3post_sym.sb LEVEL TAG
+set -uo pipefail
+ulimit -c 0  # no core dumps: a 15.7 GB core of gram_bench landed in cluster A ~/su3bfss on 2026-11-25
+export PATH=/cm/shared/apps/slurm/current/bin:$PATH
+D=/path/to/scratch/BFSS/su3; L=$1; TAG=$2
+BUNDLE=${BUNDLE:-$D/bin_e11}; R=$D/runs/L$L-$TAG; J=${SLURM_JOB_ID:-x}
+T=/local1/$USER/$J; mkdir -p $T/bin $R/prep $R/post
+cp -r $BUNDLE/. $T/bin/ || { echo "cannot stage $BUNDLE"; exit 5; }
+BIN=$T/bin/gram_bench.e11
+ROWS=$(ls $R/cache/rows_*.bin 2>/dev/null | head -1)
+[ -n "$ROWS" ] || { echo "no rows payload in $R/cache"; exit 3; }
+PY=/path/to/scratch/sdpb-gpu/venv/bin/python
+pkg() { lscpu -p=SOCKET,NODE | grep -v '^#' | awk -F, -v s=$1 '$1==s{print $2}' | sort -un | paste -sd, ; }
+P0=$(pkg 0); P1=$(pkg 1)
+# NOBIND=1 (a partial allocation, e.g. an H200 node in h200q without --gres): no CPU binding, threads = nproc, memory
+# preferred on the NUMA node with more free memory and no numpy huge pages (two nodes stalled in the kernel when
+# the CPUs' own node filled, 2026-11-21)
+TH=32; B0="numactl --cpunodebind=$P0"; B1="numactl --cpunodebind=$P1"
+if [ "${NOBIND:-0}" = 1 ]; then
+  TH=$(nproc); FN=$(numastat -m 2>/dev/null | awk '/MemFree/{print ($2>$3)?0:1}'); FN=${FN:-0}
+  B0="numactl --preferred=$FN"; B1=$B0; export NUMPY_MADVISE_HUGEPAGE=0
+  echo "nobind: memory preferred on NUMA node $FN; $(numastat -m 2>/dev/null | grep MemFree)"
+fi
+echo "start $(date) host $(hostname) job $J threads $TH${NOBIND:+ (nobind)} level $L tag $TAG binary $(md5sum < $BIN | cut -c1-12); rows $ROWS ($(stat -c %s $ROWS) bytes); packages [$P0] [$P1]"
+# ---- package 1: the high-precision affine map (skipped when post/affine.npz exists: a resubmission continues)
+if [ "${KAFFINE:-run}" = wait ]; then echo "kaffine: awaiting another job's map ($R/post/kaffine.log)"; AFF=""; else
+[ -s $R/post/affine.npz ] && echo "affine map exists: kept" || ( $B1 env OMP_NUM_THREADS=$TH OPENBLAS_NUM_THREADS=$TH PYTHONPATH=$D/pylib:$D/bin LD_LIBRARY_PATH=$D/bin/lib \
+    /usr/bin/time -v $PY $D/bin/kaffine.py $ROWS $R/post/affine.npz --nullmodp $D/bin/nullmodp --hpnull $D/bin/hpnull \
+    --prec ${PREC:-256} --threads $TH > $R/post/kaffine.log 2> $R/post/kaffine.err; echo "kaffine exit=$? $(date)" >> $R/post/kaffine.log ) &
+AFF=$!
+fi
+# ---- package 0: Gram + prepare, then kfr
+if [ ! -s $R/prep/sdp_x2max.bin ]; then
+  ( unset LD_LIBRARY_PATH; export LANG=C MQM_PROGRESS=1 MQM_ITEM_CACHE=${ITEMC:-$D/item_cache} MQM_STAGE_CACHE=$R/cache
+    $B0 env MQM_SYM_THREADS=$TH OMP_NUM_THREADS=$TH MQM_FLINT_THREADS=$TH MQM_GRAM_STEP=1 ${GRAM_ENV:-} \
+      MQM_SAVE_GRAM=$R/prep/gram.bin MQM_PREPARE=x2:max MQM_SAVE_SDP=$R/prep/sdp_x2max.bin \
+      /usr/bin/time -v $BIN bfss N=3 $L $TH vacuum > $R/prep/prep.out 2> $R/prep/prep.err )
+  echo "prepare exit=$? $(date)"
+  grep -hE "gram step|^prepare" $R/prep/prep.out | cut -c1-300
+  grep -hE "Elapsed|Maximum res" $R/prep/prep.err
+fi
+[ -s $R/prep/sdp_x2max.bin ] || { echo "no prepare payload"; wait; exit 4; }
+$B0 env OMP_NUM_THREADS=$TH OPENBLAS_NUM_THREADS=$TH PYTHONPATH=$D/pylib:$D/bin LD_LIBRARY_PATH=$D/bin/lib \
+  /usr/bin/time -v $PY $D/bin/kfr.py $R/prep/sdp_x2max.bin $ROWS $R/post/kfr --nullmodp $D/bin/nullmodp \
+  --sdpa /path/to/home/.local/bin/sdpa_dd --threads $TH --resume >> $R/post/kfr.stdout 2>> $R/post/kfr.time
+echo "kfr exit=$? $(date)"
+grep -E "done:|WARNING" $R/post/kfr/kfr.log | tail -3
+if [ -n "$AFF" ]; then wait $AFF; else
+  until grep -q "^kaffine exit=" $R/post/kaffine.log 2>/dev/null; do sleep 60; done; echo "kaffine ended $(date)"; fi
+cat $R/post/kaffine.log | tail -4
+[ -s $R/post/affine.npz ] && [ -s $R/post/kfr/kfr_state.pkl ] || { echo "missing affine map or kfr state"; exit 6; }
+# ---- the export
+$B0 env OMP_NUM_THREADS=$TH OPENBLAS_NUM_THREADS=$TH PYTHONPATH=$D/pylib:$D/bin \
+  /usr/bin/time -v $PY $D/bin/kexport_hp.py $R/post/kfr/kfr_state.pkl $R/post/kx --hpmap $D/bin/hpmap --threads $TH \
+  --affine $R/post/affine.npz > $R/post/kexport.log 2> $R/post/kexport.err
+echo "kexport exit=$? $(date)"
+tail -4 $R/post/kexport.log; grep -hE "Elapsed|Maximum res" $R/post/kexport.err
+ls -la $R/post/kx
+rm -rf $T
+echo "end $(date)"

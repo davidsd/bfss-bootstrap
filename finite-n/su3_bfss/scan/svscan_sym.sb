@@ -1,0 +1,23 @@
+#!/bin/bash
+#SBATCH -N 1 -n 1 --gres=gpu:h200:1
+#SBATCH -o /path/to/scratch/BFSS/su3/logs/%x_%j.out
+# 2026-11-26: the (x2, K) support scan with GPU SDPB on one H200 of cluster B: svscan.py on DIR (problem_exact.dat-s,
+# objective_x.txt, objective_y.txt from kexport_hp.py), directions k of N given by KS (comma list; directions already in
+# DIR/svscan<N>.jsonl are skipped, so a resubmission resumes). Code: su3/sv/sdpb-gpu (workstation B's copy, commit cc30238) first
+# on PYTHONPATH; the shared venv /path/to/scratch/sdpb-gpu/venv read only. Each job appends to its own jsonl (OUT).
+# 2026-11-27: STOP_AFTER (env, seconds) stops before a direction that would not end in time (1 h h200debugq jobs:
+# STOP_AFTER=3300); several jobs share DIR through svscan.py's claims, so a chain of debug jobs and the h200q jobs never
+# solve one direction twice.
+# usage: sbatch -J svL12a -p h200q -c 8 --mem=200G -t 24:00:00 svscan_sym.sb DIR N KS OUT [PRECISION]
+#        sbatch -J svL12d1 -p h200debugq -c 12 --mem=240G -t 01:00:00 --export=ALL,STOP_AFTER=3300 svscan_sym.sb DIR N KS OUT
+set -u
+export PATH=/cm/shared/apps/slurm/current/bin:$PATH
+DIR=$1; N=$2; KS=$3; OUT=$4; P=${5:-384}
+S=/path/to/scratch/BFSS/su3
+export PYTHONPATH=$S/sv/sdpb-gpu SDPB_GPU_SDPA_READ_WORKERS=${SLURM_CPUS_PER_TASK:-8} OMP_NUM_THREADS=${SLURM_CPUS_PER_TASK:-8} NUMPY_MADVISE_HUGEPAGE=0
+PY=/path/to/scratch/sdpb-gpu/venv/bin/python
+echo "start $(date) host $(hostname) gpu $(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader | head -1) job ${SLURM_JOB_ID:-none} dir $DIR N $N precision $P out $OUT"
+echo "ks $KS stop_after ${STOP_AFTER:-0}"
+/usr/bin/time -v $PY $S/bin/svscan.py $DIR $N $OUT --precision $P --eps 1e-15 --stop-after ${STOP_AFTER:-0} --ks $KS 2> $OUT.time
+echo "exit=$? $(date)"
+grep -E "Elapsed|Maximum res" $OUT.time

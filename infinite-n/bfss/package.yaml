@@ -1,0 +1,127 @@
+name:                bfss
+version:             0.1.0.0
+license:             BSD-3-Clause
+author:              "David Simmons-Duffin"
+maintainer:          "dsd@caltech.edu"
+copyright:           "2026 David Simmons-Duffin"
+language: GHC2021
+
+extra-source-files:
+- README.md
+
+synopsis:            The bootstrap of the BFSS matrix model at infinite N
+description:         Please see README.md
+
+dependencies:
+- base >= 4.7 && < 5
+- bootstrap-math
+- vector
+- extra
+- linear
+- matrix
+- store
+- file-io
+- MemoTrie
+- containers
+- poly
+- multiset
+- vector-sized
+- matrix-static
+- binary
+- template-haskell
+- file-embed
+- bytestring
+- directory
+- mtl
+- sparse-rref
+- scientific
+- optparse-applicative
+- filepath
+- hyperion
+- hyperion-config
+- aeson
+- text
+- deepseq
+- streaming-bytestring
+- time
+- hyperion-scheduler
+- bootstrap-build
+- hyperion-static-plugin
+- hyperion-util
+- exact-fr
+
+ghc-options:
+- -Wall
+- -Wcompat
+- -Widentities
+- -Wincomplete-record-updates
+- -Wincomplete-uni-patterns
+- -Wmissing-home-modules
+- -Wpartial-fields
+- -Wredundant-constraints
+
+library:
+  source-dirs: src
+
+executables:
+  bfss-exe:
+    main:                Main.hs
+    source-dirs:         exec
+    ghc-options:
+    - -O2
+    - -threaded
+    - -rtsopts
+    # Not bare -N, which gives one capability for each core of the node: with
+    # 128 of them, reading files was 42% slower than with one. The scheduler
+    # sets its own processes, whatever stands here: one capability for a
+    # worker, two for the supervisor of a node.
+    - '"-with-rtsopts=-N4"'
+    dependencies:
+    - bfss
+  bfss-util:
+    main:                Main.hs
+    source-dirs:         exec/util
+    ghc-options:
+    - -O2
+    - -threaded
+    - -rtsopts
+    - -with-rtsopts=-N
+    dependencies:
+    - bfss
+    - hyperion
+    - hyperion-config
+
+tests:
+  bfss-test:
+    main:                Spec.hs
+    source-dirs:         test
+    other-modules:
+    - BinaryStreamSpec
+    - PolySdpFormatSpec
+    - BoundSpec
+    - EdgeSpec
+    - LazilyDecodedMapSpec
+    - ChainSpec
+    - ChainCodeSpec
+    - ShardSpec
+    - PositiveMatricesSpec
+    - OpSpec
+    - QuotRemSpec
+    - RepresentationSpec
+    - SparseReduceSpec
+    - MultiTrSpec
+    - ChargeConjugationSpec
+    - KinematicSolutionSpec
+    - DynamicalSolutionSpec
+    ghc-options:
+    - -threaded
+    - -rtsopts
+    - -with-rtsopts=-N
+    dependencies:
+    - bfss
+    - tasty
+    - temporary
+    - tasty-hunit
+    - tasty-quickcheck
+    - store
+    - exact-fr

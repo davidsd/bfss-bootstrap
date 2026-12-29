@@ -1,0 +1,40 @@
+#!/bin/bash
+#SBATCH -J su4kchk
+#SBATCH -A ACCOUNT
+#SBATCH -p large-shared
+#SBATCH --nodes=1 --ntasks=1 -c 16 --mem=200G
+#SBATCH -t 01:30:00
+#SBATCH -o /path/to/scratch/BFSS/su4/runs/L12-keys/kcheck-%j.out
+# su4kcheck1.sb (2026-12-07): the L12 keys stage read back from the item cache, nothing computed.
+# Engine n48 (its item-cache folder = 4a1349b9.., checked by a level-2 probe), the methods of every keys job
+# (MQM_KEYS_METHOD_FOR = su4keys12*.sb / su4keys1c / su4keys2a / su4ovl1.sh, md5 e0e04501), MQM_STOP_AFTER=keys:
+# every one of the 48 sectors must print "cached"; a sector that is not cached would be computed, so the run is
+# capped by `timeout` and any non-cached sector line is reported as FAIL. Also measures the peak memory of the
+# whole keys payload (/usr/bin/time -v), which every later stage (rows, Gram) holds.
+set -u; ulimit -c 0
+module purge; module load slurm cpu/0.21.2a gcc/13.3.0/t46rsdv
+W=$HOME/su4bfss; D=/path/to/scratch/BFSS/su4; BIN=$D/bin/gram_bench.n48; IC=$D/item_cache_L12
+WANT=4a1349b9872b79765fa81ed9a13d5929562e44000052ccf9ec29f89261562eda
+R=$D/runs/L12-keys/kcheck-${SLURM_JOB_ID}; mkdir -p $R; cd $R
+export LD_LIBRARY_PATH=$W/deps/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH} LANG=C MQM_PROGRESS=1
+MF="X:7,psi:2=pivots;Pi:1,X:1,psi:6=pivots;Pi:1,X:4,psi:4=pivots;Pi:1,X:7,psi:2=pivots;Pi:2,X:2,psi:4=pivots;Pi:2,X:5,psi:2=pivots;Pi:3,X:3,psi:2=pivots;Pi:3,psi:4=pivots;Pi:4,X:1,psi:2=pivots;X:3,psi:6=pivots;X:6,psi:4=pivots;X:9,psi:2=pivots;psi:8=pivots"
+echo "start $(date) host $(hostname) job $SLURM_JOB_ID binary $(md5sum < $BIN | cut -c1-12) MF $(echo -n "MF=\"$MF\"" | md5sum | cut -c1-8) dir $R"
+PR=$R/digest_probe; mkdir -p $PR; MQM_ITEM_CACHE=$PR MQM_STOP_AFTER=keys $BIN bfss N=4 2 1 vacuum > /dev/null 2>&1
+DG=$(ls $PR | grep -E '^[0-9a-f]{64}$' | head -1); rm -rf $PR
+[ "$DG" = "$WANT" ] || { echo "FAIL: engine digest [$DG] is not the n48 folder"; exit 5; }
+N0=$(ls $IC/$DG | grep -c '^keys_.*\.bin$'); C0=$(ls $IC/$DG | grep -c '\.claim$'); K0=$(ls $IC/$DG | grep -c '\.ckpt$')
+echo "item cache $IC/$DG: $N0 key entries, $C0 claims, $K0 checkpoints"
+( while :; do P=$(pgrep -u $USER -x gram_bench.n48 | head -1); [ -n "$P" ] && echo "$(date +%T) rss $(awk '/VmRSS/{printf "%.2f GB", $2/1048576}' /proc/$P/status 2>/dev/null)" >> $R/rss.log; sleep 30; done ) &
+MON=$!
+env MQM_ITEM_CACHE=$IC MQM_KEYS_METHOD_FOR="$MF" MQM_STOP_AFTER=keys OMP_NUM_THREADS=16 MQM_SYM_THREADS=16 \
+  timeout -s TERM 4500 /usr/bin/time -v $BIN bfss N=4 12 16 vacuum > $R/keys.out 2> $R/keys.err
+rc=$?; kill $MON 2>/dev/null
+echo "exit=$rc $(date)"
+grep -E "^keys: sector [0-9]+ of" $R/keys.err > $R/sectors.txt
+NS=$(wc -l < $R/sectors.txt); NC=$(grep -c ", cached, " $R/sectors.txt)
+KS=$(awk -F'rank ' '{split($2,a,","); s+=a[1]} END{print s+0}' $R/sectors.txt)
+echo "sectors listed: $NS, cached: $NC, keys: $KS (want 48 / 48 / 167054)"
+grep -v ", cached, " $R/sectors.txt | head -5
+grep -hE "sectors \(label|MQM_STOP_AFTER|stage cache|Maximum res|Elapsed|what\(\)|terminate" $R/keys.err | cut -c1-200
+N1=$(ls $IC/$DG | grep -c '^keys_.*\.bin$'); echo "key entries after: $N1 (before $N0)"
+if [ "$rc" = 0 ] && [ "$NS" = 48 ] && [ "$NC" = 48 ] && [ "$KS" = 167054 ] && [ "$N1" = "$N0" ]; then echo "VERDICT: PASS"; else echo "VERDICT: FAIL"; fi
