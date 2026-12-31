@@ -35,6 +35,7 @@ h1{font-size:clamp(40px,4.2vw,56px);margin:21px 0 24px}
 .hero h1{font-size:clamp(38px,4.42vw,60px);line-height:1.105;letter-spacing:-.046em;margin:23px 0 25px;font-weight:550;white-space:nowrap}
 .hero em{font-weight:480}
 .authors{color:var(--faded);font-size:clamp(15px,1.35vw,18px);line-height:1.72;letter-spacing:-.02em}
+.paper-links{display:flex;gap:inherit}
 .actions{gap:20px;margin-top:31px;flex-wrap:wrap}
 .primary,.pdf,.small-link,.backlink,.dialoglinks a,.nextprev a{font-size:14px;font-weight:540;gap:9px;width:fit-content;line-height:1.4}
 .primary,.actions .pdf{border-radius:8px;padding:13px 20px;transition:.2s;min-height:48px}

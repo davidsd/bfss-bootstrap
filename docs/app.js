@@ -112,7 +112,7 @@ function home(annex){
  <div class="intro"><div class="eyebrow"><i></i> Interactive companion</div>
  <h1>Bootstrapping BFSS<br>at finite and infinite <em>N</em></h1>
  <div class="authors">Kabir Bajaj, Vasiliy Dommes, Henry W. Lin,<br>David Simmons-Duffin, Zechuan Zheng</div>
- <div class="actions"><a class="primary" href="#section/1">Start reading ${icon('right')}</a>${pdf()||'<a class="pdf" href="https://github.com/davidsd/bfss-bootstrap" target="_blank" rel="noopener">GitHub '+icon('up',15)+'</a>'}</div></div>
+ <div class="actions"><a class="primary" href="#section/1">Start reading ${icon('right')}</a><div class="paper-links"><a class="pdf" href="https://arxiv.org/pdf/2612.47222" target="_blank" rel="noopener">PDF ${icon('up',15)}</a><a class="pdf" href="https://github.com/davidsd/bfss-bootstrap" target="_blank" rel="noopener">GitHub ${icon('up',15)}</a></div></div></div>
  <figure class="scan-cover" aria-label="Bootstrap bounds at finite and infinite N"></figure></div>
  <div class="home-index" id="contents"><section><div class="linehead"><h2>Contents</h2><div class="tabs"><a href="#contents" class="${annex?'':'selected'}">Sections</a><a href="#appendices" class="${annex?'selected':''}">Appendices</a></div></div>
  <div class="entries">${list(annex?keys:ids)}</div></section>
